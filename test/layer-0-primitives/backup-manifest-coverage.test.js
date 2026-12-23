@@ -264,6 +264,14 @@ function testFingerprintPinning(bytes, block, trustedFp) {
   var wrongPin = b.backupManifest.verifyBytes(bytes, block, { expectedFingerprint: "deadbeef" });
   check("pinning: a different expected fingerprint is refused",
     wrongPin.ok === false && /does not match expectedFingerprint=deadbeef/.test(wrongPin.reason));
+  // A pin that is not a usable fingerprint does not fall back to the trusted keys.
+  [null, "", 0, false, {}].forEach(function (pin) {
+    var got = "NO-THROW";
+    try { b.backupManifest.verifyBytes(bytes, block, { expectedFingerprint: pin }); }
+    catch (e) { got = e.code; }
+    check("pinning: expectedFingerprint " + JSON.stringify(pin) + " -> backup-manifest/bad-opts",
+      got === "backup-manifest/bad-opts", got);
+  });
   // The verdict reports the key actually presented, not the pin that failed —
   // an operator reading the reason learns which key signed it.
   check("pinning: a refused pin still reports the DERIVED fingerprint",

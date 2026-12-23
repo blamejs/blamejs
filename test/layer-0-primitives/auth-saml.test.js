@@ -658,6 +658,14 @@ function testLogoutRequestPostRoundTrip() {
         idpVerifyKey: pq.ml_dsa_65.keygen().publicKey, idpVerifyAlg: "ml-dsa-65",
       });
     }) === "auth-saml/bad-signature");
+
+  // An embedded signature of the wrong length is a bad signature too.
+  var shortXml = Buffer.from(post.samlRequest, "base64").toString("utf8")
+    .replace(/(<(?:\w+:)?SignatureValue[^>]*>)[^<]+/, "$1" + Buffer.alloc(5, 1).toString("base64"));
+  var shortCode = _codeOf(function () {
+    sp.parseLogoutRequestPost(b64(shortXml), { idpVerifyKey: kp.publicKey, idpVerifyAlg: "ml-dsa-65" });
+  });
+  check("POST SLO: a 5-byte signature value → bad-signature", shortCode === "auth-saml/bad-signature", shortCode);
 }
 
 function testParseLogoutRequestPostValidation() {
@@ -1061,6 +1069,12 @@ async function testVerifyXmldsigEcdsa() {
   });
   check("vxmldsig: ECDSA-SHA256 assertion signature verifies (dsaEncoding der path)",
     sp.verifyResponse(info.b64).nameId === "alice@example.com");
+  var relabeled = _mkAssertionResponse(ec, {
+    tag: "ec-rsa", sigOpts: { sigMethod: RSA_SHA256, hashName: "sha256", ec: true },
+  });
+  var got = _verifyCode(sp, relabeled.b64);
+  check("vxmldsig: an ECDSA signature declared as rsa-sha256 -> bad-signature",
+    got === "auth-saml/bad-signature", got);
 }
 
 function testVerifyXmldsigWithComments(idp) {
@@ -1714,6 +1728,26 @@ function testMoreVerifyResponse(idp) {
 // SLO — remaining redirect + response build/parse branches
 // ---------------------------------------------------------------------------
 
+// The verification key must be of the type idpVerifyAlg names.
+function testSloVerifyKeyIsBoundToTheAlg() {
+  var sp = _mkSp(FAKE_CERT);
+  function redirect(url, name) {
+    var q = url.split("?")[1];
+    return { q: q, msg: decodeURIComponent(q.split("&")[0].slice(name.length + 1)) };
+  }
+  var ec = nodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  var ecReq = redirect(sp.buildLogoutRequest({ nameId: "a@idp", signingKey: ec.privateKey, signingAlg: "ecdsa-sha256" }).redirectUrl, "SAMLRequest");
+  function parseReq(r, key, alg) {
+    return _codeOf(function () { sp.parseLogoutRequest(r.msg, { queryString: r.q, idpVerifyKey: key, idpVerifyAlg: alg }); });
+  }
+  check("SLO redirect control: an ECDSA key under ecdsa-sha256 verifies",
+    sp.parseLogoutRequest(ecReq.msg, { queryString: ecReq.q, idpVerifyKey: ec.publicKey, idpVerifyAlg: "ecdsa-sha256" }).nameId === "a@idp");
+  var got = parseReq(ecReq, ec.publicKey, "rsa-sha256");
+  check("SLO redirect: an ECDSA key under rsa-sha256 -> bad-verify-key", got === "auth-saml/bad-verify-key", got);
+  got = parseReq(ecReq, nodeCrypto.generateKeyPairSync("x25519").publicKey, "ed25519");
+  check("SLO redirect: an X25519 key under ed25519 -> bad-verify-key", got === "auth-saml/bad-verify-key", got);
+}
+
 function testSloExtraBranches() {
   var sp = _mkSp(FAKE_CERT);
   var kp = pq.ml_dsa_65.keygen();
@@ -2346,6 +2380,7 @@ async function run() {
   // SLO
   testSloPostBindings();
   testSloRedirectAndParse();
+  testSloVerifyKeyIsBoundToTheAlg();
   testSloExtraBranches();
   testEmbeddedXmlDsigStructural();
   // fetchMdq

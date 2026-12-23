@@ -275,6 +275,137 @@ async function testBodyThatArrivedIsDeliveredToALateReader() {
   }
 }
 
+// Runs fn against an h2c server and hands it the server's sessions.
+async function _withH2Sessions(handler, fn) {
+  var sessions = [];
+  await _withServer("h2", function (req, res) {
+    if (sessions.indexOf(req.stream.session) === -1) {
+      sessions.push(req.stream.session);
+      req.stream.session.on("error", function () { /* the test closes it */ });
+    }
+    req.stream.on("error", function () { /* the test closes it */ });
+    handler(req, res);
+  }, function (url) { return fn(url, sessions); });
+}
+
+function _h2Request(url, extra) {
+  return b.httpClient.request(Object.assign({ url: url, preferH2: true, allowInternal: true,
+    allowedProtocols: b.safeUrl.ALLOW_HTTP_ALL }, extra));
+}
+
+// The client session of the next h2c request, recorded as it is opened.
+async function _recordClientSession(fn) {
+  var connect = http2.connect;
+  var opened = [];
+  http2.connect = function () {
+    var session = connect.apply(http2, arguments);
+    opened.push(session);
+    return session;
+  };
+  try { return await fn(opened); }
+  finally { http2.connect = connect; }
+}
+
+// Node emits only "close" for a stream that is destroyed while it still holds
+// unread data.
+async function testSessionLossWithUnreadDataErrors() {
+  var SENT = 60000;
+  for (var side of ["server", "client"]) {
+    await _recordClientSession(async function (opened) {
+      await _withH2Sessions(function (_req, res) {
+        res.writeHead(200);
+        res.write(Buffer.alloc(SENT, 0x66));
+      }, async function (url, sessions) {
+        var res = await _h2Request(url, { responseMode: "stream" });
+        var error = null;
+        res.body.on("error", function (e) { error = e; });
+        await helpers.waitUntil(function () { return opened[0].socket && opened[0].socket.bytesRead > SENT; },
+          { timeoutMs: 5000, label: "http-client stream: the body reaches the client unread" });
+        if (side === "server") sessions[0].socket.destroy(); else opened[0].destroy();
+        await helpers.waitUntil(function () { return error !== null; },
+          { timeoutMs: 5000, label: "http-client stream: unread body errors after the " + side + " closes the session" });
+        check("h2: a body with unread data errors when the " + side + " closes the session",
+          error.code === "http-client/truncated-body" && error.transient === true, error.code + " " + error.message);
+      });
+    });
+  }
+}
+
+async function testSessionLossBeforeHeadersIsRetryable() {
+  var cases = [
+    ["a lost connection", true, function (req) { req.stream.session.socket.destroy(); }],
+    ["a session the server ends with an error", true, function (req) {
+      req.stream.session.destroy(new Error("test"), http2.constants.NGHTTP2_INTERNAL_ERROR);
+    }],
+    ["REFUSED_STREAM", true, function (req) { req.stream.close(http2.constants.NGHTTP2_REFUSED_STREAM); }],
+    ["CANCEL", true, function (req) { req.stream.close(http2.constants.NGHTTP2_CANCEL); }],
+    ["PROTOCOL_ERROR", false, function (req) { req.stream.close(http2.constants.NGHTTP2_PROTOCOL_ERROR); }],
+    ["a stream reset with INTERNAL_ERROR", false, function (req) { req.stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR); }],
+  ].concat(["PROTOCOL_ERROR", "ENHANCE_YOUR_CALM", "INADEQUATE_SECURITY", "HTTP_1_1_REQUIRED"].map(function (name) {
+    return ["a session closed with " + name, false, function (req) {
+      req.stream.session.goaway(http2.constants["NGHTTP2_" + name]);
+    }];
+  }));
+  for (var item of cases) {
+    await _withH2Sessions(item[2], async function (url) {
+      var caught = null;
+      try { await _h2Request(url, { timeoutMs: 5000 }); } catch (e) { caught = e; }
+      check("h2: " + item[0] + " before the response headers is " + (item[1] ? "" : "not ") + "retryable",
+        caught !== null && caught.code !== "ETIMEDOUT" && b.retry.isRetryable(caught) === item[1],
+        caught && caught.code + " transient=" + caught.transient);
+    });
+  }
+
+  // The pooled session ends just before the next request starts on it.
+  for (var ending of ["destroy", "close"]) {
+    await _recordClientSession(async function (opened) {
+      await _withH2Sessions(function (_req, res) { res.end("ok"); }, async function (url) {
+        await _h2Request(url, { timeoutMs: 5000 });
+        var session = opened[0];
+        var request = session.request;
+        session.request = function () {
+          delete session.request;
+          session[ending]();
+          return request.apply(session, arguments);
+        };
+        var caught = null;
+        try { await _h2Request(url, { timeoutMs: 5000 }); } catch (e) { caught = e; }
+        check("h2: a request started on a session after " + ending + "() is retryable",
+          caught !== null && /^ERR_HTTP2_/.test(caught.code) && b.retry.isRetryable(caught) === true,
+          caught && caught.code + " transient=" + caught.transient);
+      });
+    });
+  }
+}
+
+// configurePool retires the session. Its idle timer is fired by hand, and any
+// interval the teardown starts runs every 20 ms.
+async function testRetiredSessionWaitsForAQuietRequest() {
+  var safeAsync = require("../../lib/safe-async");
+  var repeating = safeAsync.repeating;
+  await _recordClientSession(async function (opened) {
+    var held = [];
+    await _withH2Sessions(function (_req, res) { held.push(res); }, async function (url) {
+      var pending = _h2Request(url, { timeoutMs: 20000 }).then(
+        function (r) { return r.body.toString("latin1"); }, function (e) { return e.code; });
+      await helpers.waitUntil(function () { return held.length === 1; },
+        { timeoutMs: 5000, label: "http-client: the request reaches the server" });
+      b.httpClient.configurePool({ maxSockets: 32 });
+      safeAsync.repeating = function (fn, _ms, opts) { return repeating(fn, 20, opts); };
+      try {
+        opened[0].emit("timeout");
+        await helpers.passiveObserve(300, "http-client: a retired session stays open for its quiet request");
+      } finally { safeAsync.repeating = repeating; }
+      check("h2: a retired session accepts no new stream", opened[0].closed === true);
+      if (!held[0].stream.destroyed) held[0].end("late");
+      var got = await pending;
+      check("h2: a quiet request in flight when configurePool runs is answered", got === "late", got);
+      await helpers.waitUntil(function () { return opened[0].destroyed; },
+        { timeoutMs: 5000, label: "http-client: the retired session closes after its last request" });
+    });
+  });
+}
+
 async function testCompleteBodiesStillEnd() {
   var kinds = ["h1", "h2"];
   for (var i = 0; i < kinds.length; i += 1) {
@@ -329,6 +460,9 @@ async function run() {
     await testEndStreamShortOfContentLength();
     await testBufferedH2BodyCutShortRejects();
     await testBodyThatArrivedIsDeliveredToALateReader();
+    await testSessionLossWithUnreadDataErrors();
+    await testSessionLossBeforeHeadersIsRetryable();
+    await testRetiredSessionWaitsForAQuietRequest();
     await testCompleteBodiesStillEnd();
     await testDownloadStreamReportsTheTimeout();
   });

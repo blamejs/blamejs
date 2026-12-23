@@ -841,16 +841,6 @@ function _req(port, opts) {
   });
 }
 
-// Tolerant request — resolves { refused:true } if the socket resets (the
-// oversize-upload responder writes 413 then destroys the request stream, a
-// respond-then-reset race). Either a 413 read OR a reset proves refusal.
-function _reqSafe(port, opts) {
-  return _req(port, opts).then(
-    function (r) { return r; },
-    function (_e) { return { refused: true, status: 0, headers: {}, body: "" }; }
-  );
-}
-
 // Open an SSE / streaming response; resolve on the response head so we can
 // read status + a live-growing buffer, then abort.
 function _openSse(port, path, headers) {
@@ -1291,10 +1281,8 @@ async function testUploadHandler() {
   });
   var sCap = await _startHttp(jmapCap, {});
   try {
-    var rOver = await _reqSafe(sCap.port, { method: "POST", path: "/jmap/upload/A1", body: Buffer.alloc(64, 0x41) });
-    check("upload oversize → not accepted (refused)", rOver.status !== 201);
-    check("upload oversize → 413 or connection reset",
-      rOver.status === 413 || rOver.refused === true);
+    var rOver = await _req(sCap.port, { method: "POST", path: "/jmap/upload/A1", body: Buffer.alloc(64, 0x41) });
+    check("upload oversize → 413", rOver.status === 413, rOver.status);
   } finally { await _stop(sCap.server); }
 
   // 5i. uploadBlob returns bad meta (no blobId) → 500 serverFail

@@ -251,7 +251,7 @@ function testHttpRefusesUntrustedReporter() {
     refused === "mail-tlsrpt/untrusted-reporter");
 }
 
-function testHttpRefusesOnSizeOverflow() {
+async function testHttpRefusesOnSizeOverflow() {
   var refused = null;
   var handler = b.mail.deploy.tlsRptIngestHttp({
     maxCompressedBytes: 100,
@@ -269,6 +269,7 @@ function testHttpRefusesOnSizeOverflow() {
   handler(req, res);
   listeners["data"](Buffer.alloc(150));
   // Verify status hits 413 before end() fires
+  await helpers.waitUntil(function () { return status !== 0; }, { timeoutMs: 5000, label: "tlsrpt: oversize body answered" });
   check("oversize body → 413", status === 413);
   check("oversize → onRefuse names mail-tlsrpt/oversize-compressed",
     refused === "mail-tlsrpt/oversize-compressed");
@@ -372,7 +373,7 @@ async function run() {
   testHttpRejectsBadMediaType();
   testHttpHappyPath();
   testHttpRefusesUntrustedReporter();
-  testHttpRefusesOnSizeOverflow();
+  await testHttpRefusesOnSizeOverflow();
   testRefusesNonFiniteSummary();
   await testHttpAuthenticateHookSyncFalsy();
   testHttpAuthenticateHookValidatesType();

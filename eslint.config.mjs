@@ -35,7 +35,7 @@ const NODE_GLOBALS = {
   queueMicrotask:   "readonly",
   performance:      "readonly",
   structuredClone:  "readonly",
-  // Web-platform APIs that Node 24 ships
+  // Web-platform APIs that Node ships as globals
   fetch:            "readonly",
   crypto:           "readonly",
   URL:              "readonly",

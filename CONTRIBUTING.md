@@ -37,7 +37,7 @@ node scripts/test-integration.js
 docker compose -f docker-compose.test.yml down -v
 ```
 
-**Requirements:** Node.js 26.13.1+, matching `engines.node` (26.13.1 fixes the November 2026 HTTP/2 and TLS server flaws, carries the CVE-2026-111497 Brotli decoder fix, and bundles OpenSSL 3.5.9). The framework targets `node:sqlite`, `Intl.PluralRules`, modern `crypto` primitives, and other recent built-ins. Anything older is out of scope.
+**Requirements:** Node.js 26.15.1+, matching `engines.node`. 26.15.0 is not sufficient, because it lacks the fix for the `JSON.parse` memory corruption (CVE-2026-143945). The framework targets `node:sqlite`, `Intl.PluralRules`, modern `crypto` primitives, and other recent built-ins. Anything older is out of scope.
 
 ## House rules
 

@@ -61,7 +61,43 @@ function testNodeHttp2TlsTable() {
    "26.13.1+build.7", "26.13.2-pre"].forEach(function (v) {
     check("node http2/tls: " + JSON.stringify(v) + " is fixed", C._nodeHttp2TlsPatched(v) === true);
   });
-  check("C._nodeFloorRemedy names 26.13.1", C._nodeFloorRemedy === "upgrade to Node 26.13.1 or later");
+  check("C._nodeFloorRemedy names 26.15.1", C._nodeFloorRemedy === "upgrade to Node 26.15.1 or later");
+}
+
+// The December 2026 Node security releases are 24.24.0 and 26.15.0.
+function testNodeDecemberTable() {
+  check("C._nodeDecemberPatched is a function", typeof C._nodeDecemberPatched === "function");
+  if (typeof C._nodeDecemberPatched !== "function") return;
+  ["26.14.0", "26.13.1", "26.0.0", "24.23.0", "24.22.3", "22.99.0", "25.9.0", "23.11.1",
+   "26.15.0-pre", "24.24.0-rc.1", "27.0.0-alpha.0.4.0", "garbage", "", "26.15"].forEach(function (v) {
+    check("node december: " + JSON.stringify(v) + " is not fixed", C._nodeDecemberPatched(v) === false);
+  });
+  [undefined, null, 26, {}].forEach(function (v) {
+    check("node december: non-string " + String(v) + " is not fixed", C._nodeDecemberPatched(v) === false);
+  });
+  ["26.15.0", "26.15.1", "26.16.0", "24.24.0", "24.24.1", "27.0.0", "28.1.0", "v26.15.0",
+   "26.15.0+build.7", "26.15.1-pre"].forEach(function (v) {
+    check("node december: " + JSON.stringify(v) + " is fixed", C._nodeDecemberPatched(v) === true);
+  });
+}
+
+// CVE-2026-143945 is in the V8 of the 26 line only, and 26.15.1 is the first
+// release with the fix. The 22 and 24 lines never had it.
+function testNodeJsonParseTable() {
+  check("C._nodeJsonParsePatched is a function", typeof C._nodeJsonParsePatched === "function");
+  if (typeof C._nodeJsonParsePatched !== "function") return;
+  ["26.15.0", "v26.15.0", "26.13.1", "26.0.0", "26.15.1-pre", "25.9.0", "23.11.1", "20.19.5",
+   "27.0.0-alpha.0.3.0", "garbage", "", "26.15"].forEach(function (v) {
+    check("node JSON.parse: " + JSON.stringify(v) + " is not fixed", C._nodeJsonParsePatched(v) === false);
+  });
+  [undefined, null, 26, {}].forEach(function (v) {
+    check("node JSON.parse: non-string " + String(v) + " is not fixed", C._nodeJsonParsePatched(v) === false);
+  });
+  ["26.15.1", "26.15.2", "26.16.0", "27.0.0", "v26.15.1", "26.15.1+build.7", "26.15.2-pre",
+   "24.0.0", "24.21.0", "24.24.0", "22.0.0", "22.23.5"].forEach(function (v) {
+    check("node JSON.parse: " + JSON.stringify(v) + " is fixed or never affected",
+          C._nodeJsonParsePatched(v) === true);
+  });
 }
 
 // A prerelease build carries the version it is heading toward, so a build
@@ -252,13 +288,13 @@ function testBrotliRefusalWording() {
       must: ["shared Brotli library", "Brotli library to 1.2.1 or later"],
       mustNot: ["upgrade to Node", "22.23.4"] },
     { node: "24.21.0", build: { sharedBrotli: true, brotliVersion: "1.1.1" },
-      must: ["Node 24.21.0", "shared Brotli library 1.1.1", "upgrade to Node 26.13.1 or later", "Brotli 1.2.1 or later"],
+      must: ["Node 24.21.0", "shared Brotli library 1.1.1", "upgrade to Node 26.15.1 or later", "Brotli 1.2.1 or later"],
       mustNot: ["22.23.4", "24.22.1", "26.12.1"] },
     { node: "24.21.0", build: { sharedBrotli: false, brotliVersion: "1.1.0" },
-      must: ["Node 24.21.0", "upgrade to Node 26.13.1 or later"],
+      must: ["Node 24.21.0", "upgrade to Node 26.15.1 or later"],
       mustNot: ["22.23.4", "24.22.1", "26.12.1", "shared"] },
     { node: "25.9.0", build: { sharedBrotli: false, brotliVersion: "1.1.0" },
-      must: ["Node 25.9.0", "upgrade to Node 26.13.1 or later"],
+      must: ["Node 25.9.0", "upgrade to Node 26.15.1 or later"],
       mustNot: ["22.23.4", "24.22.1", "26.12.1", "shared"] },
   ];
   cases.forEach(function (c) {
@@ -379,9 +415,31 @@ async function testOutboundPostureBrotliOfferOnTheWire() {
   }
 }
 
+function testUnsupportedNodeIsNamedAtLoad() {
+  for (var row of [["22.23.5", true], ["24.24.0", true], ["25.9.0", true], ["26.0.0", false], ["26.15.1", false],
+    ["28.1.0", false], ["not-a-version", false]]) {
+    check("Node " + row[0] + (row[1] ? " is refused" : " is not refused") + " at load",
+      (C._unsupportedNode(row[0]) !== null) === row[1]);
+  }
+  function onNode24(script) {
+    return require("node:child_process").spawnSync(process.execPath, ["-e",
+      "Object.defineProperty(process.versions, 'node', { value: '24.24.0' });" + script], { encoding: "utf8" });
+  }
+  function entry(name) { return "require(" + JSON.stringify(require("node:path").join(__dirname, "..", "..", name)) + ");"; }
+  var named = /requires Node\.js >=26\.\d+\.\d+; this process runs Node\.js 24\.24\.0\n?$/;
+  var out = onNode24("try { " + entry("index.js") + " } catch (e) { process.stdout.write(e.message); }");
+  check("requiring blamejs on Node 24 names the required and the running version", named.test(out.stdout), out.stdout + out.stderr);
+  var cli = onNode24("process.argv = ['node', 'blamejs', '--version'];" + entry("bin/blamejs.js"));
+  check("the blamejs command on Node 24 names the required version and exits 1",
+    named.test(cli.stderr) && cli.stdout === "" && cli.status === 1, cli.status + " " + cli.stdout + cli.stderr);
+}
+
 async function run() {
+  testUnsupportedNodeIsNamedAtLoad();
   testBrotliDecoderTable();
   testNodeHttp2TlsTable();
+  testNodeDecemberTable();
+  testNodeJsonParseTable();
   testOpensslCrldpTable();
   testPrereleaseAtTheFloorIsUnfixed();
   testOpensslPrefixedVersion();

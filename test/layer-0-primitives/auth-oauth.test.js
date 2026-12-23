@@ -117,7 +117,7 @@ function signToken(header, payload) {
 // defaults; a claim/header set to undefined is dropped from the JSON.
 function mkToken(clientId, claims, hdr) {
   var now = Math.floor(Date.now() / 1000);
-  var payload = { iss: "https://idp.example", aud: clientId, iat: now, exp: now + 3600 };
+  var payload = { iss: "https://idp.example", aud: clientId, sub: "u1", iat: now, exp: now + 3600 };
   if (claims) { var ck = Object.keys(claims); for (var i = 0; i < ck.length; i++) payload[ck[i]] = claims[ck[i]]; }
   var header = { alg: "ES256", typ: "JWT", kid: KID };
   if (hdr) { var hk = Object.keys(hdr); for (var j = 0; j < hk.length; j++) header[hk[j]] = hdr[hk[j]]; }
@@ -385,8 +385,9 @@ async function scenarioTokenFlows(base, routes) {
     tok.scope.length === 2 && tok.scope[0] === "openid");
 
   // exchangeCode RFC 9396 granted-details subset accepted (strict).
+  var idToken = mkToken(CID, {});
   routes["/token"] = { json: {
-    access_token: "at-2",
+    access_token: "at-2", id_token: idToken,
     authorization_details: [{ type: "payment_initiation", actions: ["status"] }],
   } };
   var tokRar = await aresolves("exchangeCode: granted authorization_details subset accepted",
@@ -397,7 +398,7 @@ async function scenarioTokenFlows(base, routes) {
 
   // exchangeCode over-grant refused (strict).
   routes["/token"] = { json: {
-    access_token: "at-3",
+    access_token: "at-3", id_token: idToken,
     authorization_details: [{ type: "payment_initiation", actions: ["transfer"] }],
   } };
   await athrows("exchangeCode: granted over-grant refused (strict)",
@@ -417,7 +418,7 @@ async function scenarioTokenFlows(base, routes) {
   // NEL) must NOT surface as two allowlist-matchable scopes; the pair stays a
   // single opaque token so an operator scope allowlist can't be tricked into
   // seeing a scope that was never granted. Drives the real exchangeCode path.
-  routes["/token"] = { json: { access_token: "at-scope", scope: "admin\u0085read" } };
+  routes["/token"] = { json: { access_token: "at-scope", id_token: idToken, scope: "admin\u0085read" } };
   var scTok = await aresolves("exchangeCode: hostile non-space scope separator stays one token (RFC 6749 §3.3)",
     function () { return oa.exchangeCode({ code: "c", verifier: "v", skipNonceCheck: true }); });
   check("exchangeCode: NEL-separated scope is not split into an allowlist bypass",
@@ -429,7 +430,7 @@ async function scenarioTokenFlows(base, routes) {
   // treating null as absent would copy the full requested scope (openid email)
   // and report a grant the AS never made. A malformed scope falls through to
   // zero (fail closed).
-  routes["/token"] = { json: { access_token: "at-null-scope", scope: null } };
+  routes["/token"] = { json: { access_token: "at-null-scope", id_token: idToken, scope: null } };
   var nullScTok = await aresolves("exchangeCode: null scope is malformed, not absent",
     function () { return oa.exchangeCode({ code: "c", verifier: "v", skipNonceCheck: true }); });
   check("exchangeCode: null scope grants ZERO scopes, not the requested set",
@@ -686,7 +687,7 @@ async function scenarioTokenFlows(base, routes) {
   var seenAuthEx = null, seenBodyEx = null;
   routes["/token"] = function (req, res, rbody) {
     seenAuthEx = req.headers.authorization || null; seenBodyEx = rbody;
-    var out = JSON.stringify({ access_token: "at-basic-ex", token_type: "Bearer" });
+    var out = JSON.stringify({ access_token: "at-basic-ex", token_type: "Bearer", id_token: mkToken("ac-basic") });
     res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(out) });
     res.end(out);
   };
@@ -714,7 +715,7 @@ async function scenarioTokenFlows(base, routes) {
   var seenHdrs = null;
   routes["/token"] = function (req, res) {
     seenHdrs = req.headers;
-    var out = JSON.stringify({ access_token: "at-hdrs", token_type: "Bearer" });
+    var out = JSON.stringify({ access_token: "at-hdrs", token_type: "Bearer", id_token: mkToken("ac-hdrs") });
     res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(out) });
     res.end(out);
   };
@@ -1387,6 +1388,28 @@ async function scenarioAttestationVerify() {
             attesterPrivateKey: crypto.generateKeyPairSync("x25519").privateKey,
             instanceKeyJwk: instPub }); }, "auth-oauth/attestation-key-unsupported");
 
+  // ---- the fully-specified Edwards names sign and verify ----
+  var edNames = [["Ed25519", "ed25519"], ["Ed448", "ed448"], ["EdDSA", "ed448"]];
+  for (var en = 0; en < edNames.length; en += 1) {
+    var edAlg = edNames[en][0];
+    var edSigner = crypto.generateKeyPairSync(edNames[en][1]);
+    var edInst = crypto.generateKeyPairSync(edNames[en][1]);
+    var edCode = await codeOf(function () {
+      return X.verifyClientAttestation(
+        X.buildClientAttestation({ clientId: "w", attesterPrivateKey: edSigner.privateKey,
+          instanceKeyJwk: edInst.publicKey.export({ format: "jwk" }), algorithm: edAlg }),
+        X.buildClientAttestationPop({ audience: AUD, instancePrivateKey: edInst.privateKey, algorithm: edAlg }),
+        { attesterJwk: edSigner.publicKey.export({ format: "jwk" }), expectedAudience: AUD });
+    });
+    check("verifyClientAttestation: a pair signed as " + edAlg + " (" + edNames[en][1] + ") verifies", edCode === "NO-THROW", edCode);
+  }
+  var xAtt = _b64urlJson({ alg: "EdDSA", typ: "oauth-client-attestation+jwt" }) + "." + _b64urlJson({ sub: "w" }) + "." +
+    Buffer.alloc(64, 1).toString("base64url");
+  await refuses("verifyClientAttestation: an X25519 attester key under EdDSA", function () {
+    return X.verifyClientAttestation(xAtt, "x.y.z", { expectedAudience: AUD,
+      attesterJwk: crypto.generateKeyPairSync("x25519").publicKey.export({ format: "jwk" }) });
+  }, "auth-jwt-external/alg-crv-mismatch");
+
   // ---- _verifyAttestationJws: adversarial attestation shapes ----
   // (verifyClientAttestation runs the attestation JWS through it first; the
   // pop arg is irrelevant because each refusal fires before the pop verify.)
@@ -1952,6 +1975,32 @@ async function testInjectedClientStillHeldToSchemePolicy() {
         err !== null);
   check("the refused cleartext dial never reached the supplied client", reached.length === 0);
 
+  // A loopback endpoint may be http in a URL handed to the browser, but the
+  // client does not send a request to one unless http endpoints are allowed.
+  var hosts = ["127.0.0.1:9", "localhost:9", "[::1]:9"];
+  for (var h = 0; h < hosts.length; h += 1) {
+    var origin = "http://" + hosts[h];
+    var loop = X.create({
+      clientId: "scheme-loop", clientSecret: "sec", redirectUri: "https://rp.example/cb", isOidc: false,
+      issuer: "https://op.example", tokenEndpoint: origin + "/token", revocationEndpoint: origin + "/revoke",
+      userinfoEndpoint: origin + "/me", allowInternal: true, http: { client: anyScheme },
+    });
+    var sends = {
+      clientCredentials:  function () { return loop.clientCredentials({ scope: "read" }); },
+      refreshAccessToken: function () { return loop.refreshAccessToken("rt"); },
+      revokeToken:        function () { return loop.revokeToken("rt"); },
+      fetchUserInfo:      function () { return loop.fetchUserInfo("at"); },
+    };
+    for (var send of Object.keys(sends)) {
+      await refuses(send + ": " + origin + " through a supplied client", sends[send], "safe-url/protocol-disallowed");
+    }
+    var http = X.create({ clientId: "scheme-disc", redirectUri: "https://rp.example/cb", issuer: origin,
+      allowInternal: true, http: { client: anyScheme } });
+    var got = await codeOf(function () { return http.authorizationUrl(); });
+    check("discovery from " + origin + " through a supplied client is refused", got !== "NO-THROW", got);
+  }
+  check("no refused loopback request reached the supplied client", reached.length === 0, reached.join());
+
   // The same endpoint with allowHttp set is the operator's explicit decision.
   var permitted = X.create({
     clientId:      "scheme-check-dev",
@@ -1965,6 +2014,593 @@ async function testInjectedClientStillHeldToSchemePolicy() {
   var tok = await permitted.clientCredentials({ scope: "read" });
   check("allowHttp still permits the dev loopback endpoint through a supplied client",
         tok.accessToken === "leaked" && reached.length === 1);
+}
+
+// The code an async or sync call refuses with, or "NO-THROW".
+async function codeOf(fn) {
+  try { await fn(); return "NO-THROW"; } catch (e) { return e.code || ("uncoded: " + e.message); }
+}
+
+async function refuses(label, fn, code) {
+  var got = await codeOf(fn);
+  check(label + " -> " + code, got === code, got);
+}
+
+// Sign a compact JWS under an OKP key.
+function signOkp(privateKey, header, payload) {
+  var input = _b64urlJson(header) + "." + _b64urlJson(payload);
+  return input + "." + crypto.sign(null, Buffer.from(input, "ascii"), privateKey).toString("base64url");
+}
+
+function idClaims(clientId, extra) {
+  var now = Math.floor(Date.now() / 1000);
+  return Object.assign({ iss: "https://idp.example", aud: clientId, sub: "u1", iat: now, exp: now + 3600 }, extra);
+}
+
+// EdDSA (RFC 8037) and the fully-specified Ed25519 / Ed448 names (RFC 9864).
+async function scenarioEdwardsIdTokens(base, routes) {
+  var pairs = {
+    ed25519: crypto.generateKeyPairSync("ed25519"),
+    ed448:   crypto.generateKeyPairSync("ed448"),
+    x25519:  crypto.generateKeyPairSync("x25519"),
+  };
+  function jwk(name) {
+    return Object.assign(pairs[name].publicKey.export({ format: "jwk" }), { kid: name, use: "sig" });
+  }
+  routes["/jwks-ed"] = { json: { keys: [jwk("ed25519"), jwk("ed448"), jwk("x25519")] } };
+  var n = 0;
+  function client(algs) {
+    n += 1;
+    return mk(base, "ed-rp-" + n, { jwksUri: base + "/jwks-ed", acceptedAlgorithms: algs });
+  }
+  var cases = [["EdDSA", "ed25519"], ["EdDSA", "ed448"], ["Ed25519", "ed25519"], ["Ed448", "ed448"]];
+  for (var i = 0; i < cases.length; i += 1) {
+    var alg = cases[i][0], key = cases[i][1], name = alg + " with an " + key + " key";
+    var oa = client([alg]);
+    var hdr = { alg: alg, kid: key, typ: "JWT" };
+    var tok = signOkp(pairs[key].privateKey, hdr, idClaims(oa.clientId, { nonce: "n" }));
+    var got = await codeOf(function () { return oa.verifyIdToken(tok, { nonce: "n" }); });
+    check("verifyIdToken: " + name + " verifies", got === "NO-THROW", got);
+    routes["/token"] = { json: { access_token: "at", id_token: tok } };
+    var sub = null;
+    got = await codeOf(async function () {
+      sub = (await oa.exchangeCode({ code: "c", verifier: "v", nonce: "n" })).claims.sub;
+    });
+    check("exchangeCode: " + name + " verifies", got === "NO-THROW" && sub === "u1", got);
+    await refuses("verifyIdToken: a tampered signature, " + name,
+      function () { return oa.verifyIdToken(tamperSig(tok)); }, "auth-oauth/bad-signature");
+    var logout = signOkp(pairs[key].privateKey, { alg: alg, kid: key, typ: "logout+jwt" },
+      idClaims(oa.clientId, { exp: undefined, sub: undefined, sid: "s1",
+        events: { "http://schemas.openid.net/event/backchannel-logout": {} } }));
+    got = await codeOf(function () { return oa.verifyBackchannelLogoutToken(logout); });
+    check("verifyBackchannelLogoutToken: " + name + " verifies", got === "NO-THROW", got);
+  }
+
+  var ed = client(["EdDSA"]);
+  var x = _b64urlJson({ alg: "EdDSA", kid: "x25519" }) + "." + _b64urlJson(idClaims(ed.clientId)) + "." +
+    Buffer.alloc(64, 1).toString("base64url");
+  await refuses("verifyIdToken: an X25519 JWKS key under EdDSA",
+    function () { return ed.verifyIdToken(x); }, "auth-jwt-external/alg-crv-mismatch");
+  var named = signOkp(pairs.ed25519.privateKey, { alg: "Ed25519", kid: "ed25519" }, idClaims(ed.clientId));
+  await refuses("verifyIdToken: listing EdDSA does not accept the header name Ed25519",
+    function () { return ed.verifyIdToken(named); }, "auth-oauth/alg-not-accepted");
+  var wrongCurve = client(["Ed448"]);
+  var crossed = signOkp(pairs.ed25519.privateKey, { alg: "Ed448", kid: "ed25519" }, idClaims(wrongCurve.clientId));
+  await refuses("verifyIdToken: an Ed25519 JWKS key under Ed448",
+    function () { return wrongCurve.verifyIdToken(crossed); }, "auth-jwt-external/alg-crv-mismatch");
+  var dflt = client(undefined);
+  var eddsa = signOkp(pairs.ed25519.privateKey, { alg: "EdDSA", kid: "ed25519" }, idClaims(dflt.clientId));
+  await refuses("verifyIdToken: EdDSA is not in the default list",
+    function () { return dflt.verifyIdToken(eddsa); }, "auth-oauth/alg-not-accepted");
+}
+
+async function testAcceptedAlgorithmsValidation() {
+  function make(algs) {
+    return function () { return X.create({ clientId: "a", acceptedAlgorithms: algs }); };
+  }
+  var shapes = ["EdDSA", [], {}, 5, true, [5], [""], ["ES256", null]];
+  for (var i = 0; i < shapes.length; i += 1) {
+    await refuses("create: acceptedAlgorithms " + JSON.stringify(shapes[i]), make(shapes[i]), "auth-oauth/bad-opt");
+  }
+  var names = [["HS256"], ["none"], ["RS999"], ["ES256", "HS256"], ["ML-DSA-87"], ["constructor"]];
+  for (var j = 0; j < names.length; j += 1) {
+    await refuses("create: acceptedAlgorithms " + JSON.stringify(names[j]), make(names[j]), "auth-oauth/unsupported-alg");
+  }
+  check("create: acceptedAlgorithms undefined keeps the default list", !!make(undefined)());
+  check("create: every supported name is accepted",
+    !!make(X.DEFAULT_ACCEPTED_ALGS.concat(["EdDSA", "Ed25519", "Ed448"]))());
+}
+
+// The code flow of an OIDC client returns an id_token (OIDC Core 3.1.3.3), and
+// every token response returns an access_token (RFC 6749 5.1).
+async function scenarioRequiredTokens(base, routes) {
+  routes["/jwks"] = { json: { keys: [PUBJWK] } };
+  var CID = "required-tokens";
+  var oa = mk(base, CID);
+  var posts = 0;
+  function answer(body) {
+    routes["/token"] = function (_req, res) {
+      posts += 1;
+      var out = JSON.stringify(body);
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(out) });
+      res.end(out);
+    };
+  }
+  function exchange(client, extra) {
+    return function () { return client.exchangeCode(Object.assign({ code: "c", verifier: "v", nonce: "n" }, extra)); };
+  }
+  var absent = [undefined, null, "", 0, false, {}, ["a.b.c"]];
+  for (var i = 0; i < absent.length; i += 1) {
+    answer({ access_token: "at", id_token: absent[i] });
+    await refuses("exchangeCode: id_token " + JSON.stringify(absent[i]), exchange(oa), "auth-oauth/no-id-token");
+  }
+  answer({ access_token: "at", authorization_details: [{ type: "t", actions: ["x"] }] });
+  await refuses("exchangeCode: the missing id_token is reported before an over-grant",
+    exchange(oa, { authorizationDetails: [{ type: "t", actions: ["y"] }] }), "auth-oauth/no-id-token");
+
+  answer({ access_token: "at" });
+  var plain = await aresolves("exchangeCode: requireIdToken: false accepts a response without id_token",
+    exchange(oa, { requireIdToken: false }));
+  check("exchangeCode: the opted-out result carries no id_token or claims",
+    plain && plain.accessToken === "at" && plain.idToken === null && plain.claims === undefined);
+  answer({ access_token: "at", id_token: tamperSig(mkToken(CID, { nonce: "n" })) });
+  await refuses("exchangeCode: requireIdToken: false still verifies an id_token that is present",
+    exchange(oa, { requireIdToken: false }), "auth-oauth/bad-signature");
+  posts = 0;
+  var notBoolean = ["false", 0, "", {}];
+  for (var j = 0; j < notBoolean.length; j += 1) {
+    await refuses("exchangeCode: requireIdToken " + JSON.stringify(notBoolean[j]),
+      exchange(oa, { requireIdToken: notBoolean[j] }), "auth-oauth/bad-opt");
+  }
+  check("exchangeCode: a bad requireIdToken is refused before the code is sent", posts === 0, posts);
+  answer({ access_token: "at" });
+  await aresolves("exchangeCode: a client with isOidc: false needs no id_token",
+    exchange(mk(base, "required-plain", { isOidc: false })));
+
+  var noAccess = [{}, null, [], "text", 5, { access_token: "" }, { access_token: null }, { access_token: 7 }];
+  for (var k = 0; k < noAccess.length; k += 1) {
+    answer(noAccess[k]);
+    var shown = JSON.stringify(noAccess[k]);
+    await refuses("exchangeCode: token response " + shown, exchange(oa), "auth-oauth/no-access-token");
+    await refuses("refreshAccessToken: token response " + shown,
+      function () { return oa.refreshAccessToken("rt"); }, "auth-oauth/no-access-token");
+    await refuses("exchangeToken: token response " + shown, function () {
+      return oa.exchangeToken({ subjectToken: "s", subjectTokenType: "urn:ietf:params:oauth:token-type:access_token" });
+    }, "auth-oauth/no-access-token");
+  }
+
+  answer({ access_token: "at", id_token: mkToken(CID, { sub: "u1" }) });
+  var device = await aresolves("pollDeviceCode: an id_token is verified without a nonce",
+    function () { return oa.pollDeviceCode("dc"); });
+  check("pollDeviceCode: the verified claims are returned", device && device.claims.sub === "u1");
+  var swapped = await aresolves("exchangeToken: an id_token is verified without a nonce", function () {
+    return oa.exchangeToken({ subjectToken: "s", subjectTokenType: "urn:ietf:params:oauth:token-type:access_token" });
+  });
+  check("exchangeToken: the verified claims are returned", swapped && swapped.claims.sub === "u1");
+  answer({ access_token: "at" });
+  await aresolves("pollDeviceCode: a response without id_token resolves",
+    function () { return oa.pollDeviceCode("dc"); });
+  await aresolves("exchangeToken: a response without id_token resolves", function () {
+    return oa.exchangeToken({ subjectToken: "s", subjectTokenType: "urn:ietf:params:oauth:token-type:access_token" });
+  });
+
+  // OIDC Core 12.2: a refreshed id_token names the subject the original named.
+  answer({ access_token: "at", id_token: mkToken(CID, { sub: "someone-else" }) });
+  await refuses("refreshAccessToken: an id_token for another subject",
+    function () { return oa.refreshAccessToken("rt", { idTokenSub: "u1" }); }, "auth-oauth/refresh-sub-mismatch");
+  answer({ access_token: "at", id_token: mkToken(CID, { sub: "u1" }) });
+  await aresolves("refreshAccessToken: an id_token for the same subject resolves",
+    function () { return oa.refreshAccessToken("rt", { idTokenSub: "u1" }); });
+  answer({ access_token: "at" });
+  await aresolves("refreshAccessToken: idTokenSub accepts a response without id_token",
+    function () { return oa.refreshAccessToken("rt", { idTokenSub: "u1" }); });
+  posts = 0;
+  var consumed = 0;
+  var badSubs = ["", 5, null, undefined];
+  for (var m = 0; m < badSubs.length; m += 1) {
+    await refuses("refreshAccessToken: idTokenSub " + JSON.stringify(badSubs[m]), function () {
+      return oa.refreshAccessToken("rt", { idTokenSub: badSubs[m],
+        checkAndInsert: function () { consumed += 1; return true; } });
+    }, "auth-oauth/bad-opt");
+  }
+  await refuses("refreshAccessToken: idTokenSub on a client with isOidc: false", function () {
+    return mk(base, "required-plain-refresh", { isOidc: false }).refreshAccessToken("rt", { idTokenSub: "u1" });
+  }, "auth-oauth/bad-opt");
+  check("refreshAccessToken: a bad idTokenSub is refused before the refresh token is used",
+    posts === 0 && consumed === 0, posts + "/" + consumed);
+
+  var uiErr = null;
+  try { await oa.fetchUserInfo("at"); } catch (e) { uiErr = e; }
+  check("fetchUserInfo: the refusal names the property that holds the verified sub",
+    uiErr && /tokens\.claims\.sub/.test(uiErr.message) && !/idToken\.payload/.test(uiErr.message), uiErr && uiErr.message);
+}
+
+// sub and iat are REQUIRED in an ID token (OIDC Core 2). A JARM response and a
+// logout token share the signature and claim checks and carry no such rule.
+async function scenarioIdTokenRequiredClaims(base, routes) {
+  routes["/jwks"] = { json: { keys: [PUBJWK] } };
+  var CID = "required-claims";
+  var oa = mk(base, CID);
+  var subs = [undefined, null, "", 5, {}];
+  for (var i = 0; i < subs.length; i += 1) {
+    await refuses("verifyIdToken: sub " + JSON.stringify(subs[i]),
+      function () { return oa.verifyIdToken(mkToken(CID, { sub: subs[i] })); }, "auth-oauth/missing-sub");
+  }
+  var iats = [undefined, null, "now", {}];
+  for (var j = 0; j < iats.length; j += 1) {
+    await refuses("verifyIdToken: iat " + JSON.stringify(iats[j]),
+      function () { return oa.verifyIdToken(mkToken(CID, { sub: "u1", iat: iats[j] })); }, "auth-oauth/missing-iat");
+  }
+  routes["/token"] = { json: { access_token: "at", id_token: mkToken(CID, { sub: undefined }) } };
+  await refuses("refreshAccessToken: an id_token without sub",
+    function () { return oa.refreshAccessToken("rt"); }, "auth-oauth/missing-sub");
+
+  var good = mkToken(CID, { sub: "u1", nonce: "n1" });
+  var nonces = ["", null, undefined, 5, {}, ["n1"]];
+  for (var k = 0; k < nonces.length; k += 1) {
+    await refuses("verifyIdToken: nonce " + JSON.stringify(nonces[k]) + " passed",
+      function () { return oa.verifyIdToken(good, { nonce: nonces[k] }); }, "auth-oauth/no-nonce");
+  }
+  await aresolves("verifyIdToken: no nonce option resolves",
+    function () { return oa.verifyIdToken(good, {}); });
+  await aresolves("verifyIdToken: skipNonceCheck: true ignores the nonce option",
+    function () { return oa.verifyIdToken(good, { nonce: undefined, skipNonceCheck: true }); });
+  await refuses("verifyIdToken: skipNonceCheck \"false\" does not skip the comparison",
+    function () { return oa.verifyIdToken(good, { nonce: "other", skipNonceCheck: "false" }); }, "auth-oauth/nonce-mismatch");
+}
+
+// A client whose requests a stub records: the discovery document answers the
+// well-known path and `tokenBody` answers everything else.
+function policyClient(extra, discovered) {
+  var sent = [];
+  var issuer = (extra && extra.issuer) || "https://op.example";
+  var stub = { request: function (req) {
+    var isDiscovery = /\/\.well-known\/openid-configuration$/.test(req.url);
+    if (!isDiscovery) sent.push(req.url);
+    var doc = isDiscovery ? Object.assign({ issuer: issuer }, discovered) : { access_token: "at", request_uri: "urn:x" };
+    return Promise.resolve({ statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify(doc), "utf8") });
+  } };
+  var oa = X.create(Object.assign({ issuer: issuer, clientId: "policy-" + (policyClient.n += 1),
+    clientSecret: "s", redirectUri: "https://rp.example/cb", http: { client: stub } }, extra));
+  return { oa: oa, sent: sent };
+}
+policyClient.n = 0;
+
+// isOidc: a non-boolean is refused, null and undefined keep the default, and a
+// boolean the caller passes is used over the preset's value.
+async function testIsOidcOption() {
+  var discovered = { token_endpoint: "https://op.example/token" };
+  var notBoolean = [0, 1, "", "false", "true", {}, []];
+  for (var i = 0; i < notBoolean.length; i += 1) {
+    await refuses("create: isOidc " + JSON.stringify(notBoolean[i]),
+      function () { return policyClient({ isOidc: notBoolean[i] }); }, "auth-oauth/bad-opt");
+    await refuses("create: isOidc " + JSON.stringify(notBoolean[i]) + " with a preset",
+      function () { return policyClient({ provider: "google", isOidc: notBoolean[i] }); }, "auth-oauth/bad-opt");
+  }
+  var absent = [null, undefined];
+  for (var j = 0; j < absent.length; j += 1) {
+    var kept = policyClient({ isOidc: absent[j] }, discovered);
+    check("create: isOidc " + absent[j] + " keeps the default true", kept.oa.isOidc === true, kept.oa.isOidc);
+    await refuses("exchangeCode: isOidc " + absent[j] + " still requires the id_token", function () {
+      return kept.oa.exchangeCode({ code: "c", verifier: "v", nonce: "n" });
+    }, "auth-oauth/no-id-token");
+    check("create: isOidc " + absent[j] + " keeps the github preset's false",
+      policyClient({ provider: "github", issuer: undefined, isOidc: absent[j] }).oa.isOidc === false);
+  }
+  check("create: a preset supplies isOidc when the option is absent",
+    policyClient({ provider: "google" }).oa.isOidc === true &&
+    policyClient({ provider: "github", issuer: undefined }).oa.isOidc === false);
+
+  var presets = [
+    { provider: "google" }, { provider: "microsoft" }, { provider: "apple" },
+    { provider: "auth0", auth0Domain: "op.example" },
+    { provider: "keycloak", keycloakUrl: "https://op.example", keycloakRealm: "r" },
+  ];
+  for (var k = 0; k < presets.length; k += 1) {
+    var name = presets[k].provider;
+    var plain = policyClient(Object.assign({ issuer: "https://op.example", isOidc: false }, presets[k]), discovered);
+    check("create: isOidc: false is used with the " + name + " preset", plain.oa.isOidc === false, plain.oa.isOidc);
+    var tokens = await aresolves("exchangeCode: " + name + " with isOidc: false accepts a response without id_token",
+      function () { return plain.oa.exchangeCode({ code: "c", verifier: "v" }); });
+    check("exchangeCode: " + name + " with isOidc: false finds the token endpoint by discovery",
+      tokens && tokens.accessToken === "at" && plain.sent[0] === "https://op.example/token", plain.sent[0]);
+  }
+  check("create: isOidc: true is used with the github preset",
+    policyClient({ provider: "github", issuer: undefined, isOidc: true }).oa.isOidc === true);
+  await refuses("exchangeCode: isOidc: false without a preset does not read a discovery document", function () {
+    return policyClient({ isOidc: false }, discovered).oa.exchangeCode({ code: "c", verifier: "v" });
+  }, "auth-oauth/no-endpoint");
+}
+
+// The replay callback records a refresh token only when the request is ready to
+// send, so a client that cannot reach its provider does not use the token up.
+async function testRefreshMarkedOnlyWhenSendable() {
+  function store() {
+    var seen = Object.create(null);
+    var marks = 0;
+    return {
+      marks: function () { return marks; },
+      checkAndInsert: function (rt) { marks += 1; if (seen[rt]) return false; seen[rt] = true; return true; },
+      seen:           function (rt) { marks += 1; if (seen[rt]) return true; seen[rt] = true; return false; },
+    };
+  }
+  var cannotSend = [
+    ["no token endpoint", {}, {}, "auth-oauth/no-endpoint"],
+    ["an http endpoint under an https issuer", {}, { token_endpoint: "http://op.example/token" }, "auth-oauth/insecure-url"],
+    ["a discovery document for another issuer", {}, { issuer: "https://other.example", token_endpoint: "https://op.example/token" },
+      "auth-oauth/issuer-mismatch"],
+    ["an http static endpoint", { tokenEndpoint: "http://op.example/token" }, {}, "auth-oauth/insecure-url"],
+    ["a url override that is not https", { tokenEndpoint: "https://op.example/token", httpClient: { url: "http://x.example/" } }, {},
+      "auth-oauth/insecure-url"],
+    ["a client id that cannot be encoded", { tokenEndpoint: "https://op.example/token", clientId: "\ud800",
+      tokenEndpointAuthMethod: "client_secret_basic" }, {}, "uncoded: URI malformed"],
+  ];
+  var methods = ["checkAndInsert", "seen"];
+  for (var i = 0; i < cannotSend.length; i += 1) {
+    for (var m = 0; m < methods.length; m += 1) {
+      var s = store();
+      var c = policyClient(cannotSend[i][1], cannotSend[i][2]);
+      var opts = {};
+      opts[methods[m]] = s[methods[m]];
+      await refuses("refreshAccessToken: " + cannotSend[i][0], function () {
+        return c.oa.refreshAccessToken("rt", opts);
+      }, cannotSend[i][3]);
+      check("refreshAccessToken: " + cannotSend[i][0] + " does not call " + methods[m],
+        s.marks() === 0 && c.sent.length === 0, s.marks() + "/" + c.sent.length);
+    }
+  }
+
+  var pinned = store();
+  var direct = X.create({ clientId: "rt-pin", issuer: "https://op.example", tokenEndpoint: "https://op.example/token",
+    http: { allowedHosts: ["elsewhere.example"] } });
+  await refuses("refreshAccessToken: a token endpoint outside http.allowedHosts",
+    function () { return direct.refreshAccessToken("rt", { checkAndInsert: pinned.checkAndInsert }); },
+    "http-client/host-disallowed");
+  check("refreshAccessToken: a host outside the pin does not call checkAndInsert", pinned.marks() === 0, pinned.marks());
+  var injected = X.create({ clientId: "rt-pin-2", issuer: "https://op.example", tokenEndpoint: "https://op.example/token",
+    http: { allowedHosts: ["elsewhere.example"], client: { request: function () { throw new Error("not reached"); } } } });
+  await refuses("refreshAccessToken: an injected client and a token endpoint outside http.allowedHosts",
+    function () { return injected.refreshAccessToken("rt", { checkAndInsert: pinned.checkAndInsert }); },
+    "http-client/host-disallowed");
+  check("refreshAccessToken: an injected client's pin does not call checkAndInsert", pinned.marks() === 0, pinned.marks());
+  var loopback = X.create({ clientId: "rt-loop", issuer: "https://op.example", tokenEndpoint: "http://127.0.0.1:9/token" });
+  await refuses("refreshAccessToken: a loopback http endpoint without allowHttpEndpoints",
+    function () { return loopback.refreshAccessToken("rt", { checkAndInsert: pinned.checkAndInsert }); },
+    "safe-url/protocol-disallowed");
+  check("refreshAccessToken: a refused loopback endpoint does not call checkAndInsert", pinned.marks() === 0, pinned.marks());
+
+  var order = [];
+  var ok = X.create({ clientId: "rt-order", issuer: "https://op.example", tokenEndpoint: "https://op.example/token",
+    isOidc: false, http: { client: { request: function () {
+      order.push("send");
+      return Promise.resolve({ statusCode: 200, headers: {}, body: Buffer.from("{\"access_token\":\"at\"}") });
+    } } } });
+  var used = store();
+  function mark(rt) { order.push("mark"); return used.checkAndInsert(rt); }
+  await aresolves("refreshAccessToken: a first presentation resolves",
+    function () { return ok.refreshAccessToken("rt", { checkAndInsert: mark }); });
+  await refuses("refreshAccessToken: a second presentation",
+    function () { return ok.refreshAccessToken("rt", { checkAndInsert: mark }); }, "auth-oauth/refresh-token-replay");
+  check("refreshAccessToken: the token is recorded before it is sent, and a repeat is not sent",
+    order.join() === "mark,send,mark", order.join());
+
+  var wrongType = [true, {}, "store", 1];
+  for (var w = 0; w < wrongType.length; w += 1) {
+    for (var n = 0; n < methods.length; n += 1) {
+      var bad = {};
+      bad[methods[n]] = wrongType[w];
+      await refuses("refreshAccessToken: " + methods[n] + " " + JSON.stringify(wrongType[w]),
+        function () { return ok.refreshAccessToken("rt-2", bad); }, "auth-oauth/bad-opt");
+    }
+  }
+  check("refreshAccessToken: a wrong-typed callback is refused before the token is sent",
+    order.join() === "mark,send,mark", order.join());
+}
+
+// A nonce option pollDeviceCode or exchangeToken cannot compare is refused
+// before the device code or the subject token is sent.
+async function testOptionalFlowNonceIsCheckedFirst() {
+  var endpoint = { tokenEndpoint: "https://op.example/token" };
+  var subject = { subjectToken: "s", subjectTokenType: "urn:ietf:params:oauth:token-type:access_token" };
+  function calls(c, extra) {
+    return [
+      ["pollDeviceCode", function () { return c.oa.pollDeviceCode("dc", extra); }],
+      ["exchangeToken", function () { return c.oa.exchangeToken(Object.assign({}, subject, extra)); }],
+    ];
+  }
+  var nonces = [null, undefined, "", 5, {}, ["n"]];
+  for (var i = 0; i < nonces.length; i += 1) {
+    var c = policyClient(endpoint);
+    var both = calls(c, { nonce: nonces[i] });
+    for (var j = 0; j < both.length; j += 1) {
+      await refuses(both[j][0] + ": nonce " + JSON.stringify(nonces[i]), both[j][1], "auth-oauth/no-nonce");
+    }
+    check("pollDeviceCode, exchangeToken: nonce " + JSON.stringify(nonces[i]) + " is refused before a request",
+      c.sent.length === 0, c.sent.length);
+    var skipped = calls(policyClient(endpoint), { nonce: nonces[i], skipNonceCheck: true });
+    var plain = calls(policyClient(Object.assign({ isOidc: false }, endpoint)), { nonce: nonces[i] });
+    for (var k = 0; k < skipped.length; k += 1) {
+      await aresolves(skipped[k][0] + ": skipNonceCheck: true ignores nonce " + JSON.stringify(nonces[i]), skipped[k][1]);
+      await aresolves(plain[k][0] + ": isOidc: false ignores nonce " + JSON.stringify(nonces[i]), plain[k][1]);
+    }
+  }
+  var absent = calls(policyClient(endpoint), {});
+  for (var a = 0; a < absent.length; a += 1) {
+    await aresolves(absent[a][0] + ": no nonce option resolves", absent[a][1]);
+  }
+}
+
+// An option that names an expected value, a replay store or a check is refused
+// when it cannot do its job.
+async function testCheckOptionsAreNotIgnored(base, routes) {
+  routes["/jwks"] = { json: { keys: [PUBJWK] } };
+  var CID = "check-options";
+  var oa = mk(base, CID);
+  var empty = [undefined, null, "", 0, {}];
+  var now = Math.floor(Date.now() / 1000);
+  var jarm = mkToken(CID, { sub: undefined, code: "c", state: "s" });
+  for (var i = 0; i < empty.length; i += 1) {
+    var shown = JSON.stringify(empty[i]);
+    await refuses("parseCallback: expectedState " + shown, function () {
+      return oa.parseCallback({ code: "c", state: "s" }, { expectedState: empty[i] });
+    }, "auth-oauth/bad-opt");
+    await refuses("parseJarmResponse: expectedState " + shown, function () {
+      return oa.parseJarmResponse(jarm, { expectedState: empty[i] });
+    }, "auth-oauth/bad-opt");
+  }
+  await aresolves("parseCallback: no expectedState option resolves",
+    function () { return oa.parseCallback({ code: "c", state: "s" }, {}); });
+  await aresolves("parseJarmResponse: no expectedState option resolves",
+    function () { return oa.parseJarmResponse(jarm, {}); });
+
+  var logout = mkToken(CID, { exp: undefined, nonce: undefined, jti: "j-1",
+    events: { "http://schemas.openid.net/event/backchannel-logout": {} } }, { typ: "logout+jwt" });
+  var stores = [{}, function () {}, "store", true];
+  for (var s = 0; s < stores.length; s += 1) {
+    await refuses("verifyBackchannelLogoutToken: atomicReplayStore of type " + typeof stores[s], function () {
+      return oa.verifyBackchannelLogoutToken(logout, { atomicReplayStore: stores[s] });
+    }, "auth-oauth/bad-opt");
+  }
+  await refuses("verifyBackchannelLogoutToken: seen that is not a function", function () {
+    return oa.verifyBackchannelLogoutToken(logout, { seen: {} });
+  }, "auth-oauth/bad-opt");
+
+  var expiredLogout = mkToken(CID, { exp: now - 7200,
+    events: { "http://schemas.openid.net/event/backchannel-logout": {} } });
+  var notBoolean = ["false", 1, "", {}];
+  for (var k = 0; k < notBoolean.length; k += 1) {
+    await refuses("verifyIdToken: skipExpCheck " + JSON.stringify(notBoolean[k]), function () {
+      return oa.verifyIdToken(expiredLogout, { skipExpCheck: notBoolean[k] });
+    }, "auth-oauth/bad-opt");
+  }
+
+  var attKp = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  var instKp = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  var att = X.buildClientAttestation({ clientId: "w", attesterPrivateKey: attKp.privateKey,
+    instanceKeyJwk: instKp.publicKey.export({ format: "jwk" }) });
+  var pop = X.buildClientAttestationPop({ instancePrivateKey: instKp.privateKey, audience: "https://as" });
+  function verifyAtt(extra) {
+    return X.verifyClientAttestation(att, pop, Object.assign({
+      attesterJwk: attKp.publicKey.export({ format: "jwk" }), expectedAudience: "https://as" }, extra));
+  }
+  for (var e = 0; e < empty.length; e += 1) {
+    await refuses("verifyClientAttestation: expectedClientId " + JSON.stringify(empty[e]),
+      function () { return verifyAtt({ expectedClientId: empty[e] }); }, "auth-oauth/bad-opt");
+    await refuses("verifyClientAttestation: challenge " + JSON.stringify(empty[e]),
+      function () { return verifyAtt({ challenge: empty[e] }); }, "auth-oauth/bad-opt");
+  }
+  await refuses("verifyClientAttestation: seenJti that is not a function",
+    function () { return verifyAtt({ seenJti: { checkAndInsert: function () { return true; } } }); }, "auth-oauth/bad-opt");
+  await aresolves("verifyClientAttestation: the optional checks may be left out", function () { return verifyAtt({}); });
+}
+
+var LAN_REDIRECT = "http://192.168.1.20:3000/cb";
+
+async function testHttpOptionsAreSeparate() {
+  function make(o) { return function () { return X.create(Object.assign({ clientId: "a" }, o)); }; }
+  function posts(p) { return function () { return p.oa.clientCredentials(); }; }
+
+  await refuses("create: an http LAN redirect with neither option", make({ redirectUri: LAN_REDIRECT }), "auth-oauth/insecure-url");
+  await refuses("create: allowHttpEndpoints does not admit an http redirect",
+    make({ redirectUri: LAN_REDIRECT, allowHttpEndpoints: true }), "auth-oauth/insecure-url");
+  await refuses("create: allowHttpRedirectUri: false overrides allowHttp: true",
+    make({ redirectUri: LAN_REDIRECT, allowHttp: true, allowHttpRedirectUri: false }), "auth-oauth/insecure-url");
+  check("create: allowHttpRedirectUri admits an http redirect",
+    (await codeOf(make({ redirectUri: LAN_REDIRECT, allowHttpRedirectUri: true }))) === "NO-THROW");
+  await refuses("create: allowHttpRedirectUri does not admit an http issuer",
+    make({ issuer: "http://op.example", allowHttpRedirectUri: true }), "auth-oauth/insecure-url");
+  check("create: allowHttpEndpoints admits an http issuer",
+    (await codeOf(make({ issuer: "http://op.example", allowHttpEndpoints: true }))) === "NO-THROW");
+  await refuses("create: allowHttpRedirectUri null does not inherit allowHttp",
+    make({ allowHttp: true, allowHttpRedirectUri: null }), "auth-oauth/bad-opt");
+  await refuses("create: allowHttpEndpoints null does not inherit allowHttp",
+    make({ allowHttp: true, allowHttpEndpoints: null }), "auth-oauth/bad-opt");
+  check("create: an undefined override inherits allowHttp", (await codeOf(make({ issuer: "http://op.example",
+    redirectUri: LAN_REDIRECT, allowHttp: true, allowHttpEndpoints: undefined, allowHttpRedirectUri: undefined }))) === "NO-THROW");
+  var bad = ["false", "true", 1, 0, {}, null];
+  for (var i = 0; i < bad.length; i += 1) {
+    await refuses("create: allowHttpRedirectUri " + JSON.stringify(bad[i]), make({ allowHttpRedirectUri: bad[i] }), "auth-oauth/bad-opt");
+    await refuses("create: allowHttpEndpoints " + JSON.stringify(bad[i]), make({ allowHttpEndpoints: bad[i] }), "auth-oauth/bad-opt");
+  }
+
+  var httpToken = { tokenEndpoint: "http://op.example/t" };
+  var p = policyClient(Object.assign({ allowHttpRedirectUri: true, redirectUri: LAN_REDIRECT }, httpToken));
+  await refuses("allowHttpRedirectUri does not admit a static http token endpoint", posts(p), "auth-oauth/insecure-url");
+  check("the refused endpoint received no request", p.sent.length === 0, p.sent);
+  p = policyClient(Object.assign({ allowHttp: true, allowHttpEndpoints: false }, httpToken));
+  await refuses("allowHttpEndpoints: false overrides allowHttp: true", posts(p), "auth-oauth/insecure-url");
+  p = policyClient(Object.assign({ allowHttpEndpoints: true }, httpToken));
+  check("allowHttpEndpoints admits a static http endpoint",
+    (await codeOf(posts(p))) === "NO-THROW" && p.sent.length === 1, p.sent);
+  p = policyClient({ allowHttpRedirectUri: true, redirectUri: LAN_REDIRECT, endSessionEndpoint: "https://op.example/out" });
+  check("allowHttpRedirectUri admits an http postLogoutRedirectUri",
+    (await codeOf(function () { return p.oa.endSessionUrl({ postLogoutRedirectUri: LAN_REDIRECT }); })) === "NO-THROW");
+  p = policyClient({ allowHttpEndpoints: true, endSessionEndpoint: "https://op.example/out" });
+  await refuses("allowHttpEndpoints does not admit an http postLogoutRedirectUri",
+    function () { return p.oa.endSessionUrl({ postLogoutRedirectUri: LAN_REDIRECT }); }, "auth-oauth/insecure-url");
+  p = policyClient({ allowHttpEndpoints: true, registrationEndpoint: "https://op.example/reg" });
+  await refuses("allowHttpEndpoints does not admit an http redirect_uris member at registration",
+    function () { return p.oa.registerClient({ redirect_uris: [LAN_REDIRECT] }); }, "auth-oauth/insecure-url");
+  await refuses("allowHttpEndpoints does not admit an http redirect_uris member at update",
+    function () { return p.oa.updateClient("https://op.example/reg/1", "rat", { redirect_uris: [LAN_REDIRECT] }); },
+    "auth-oauth/insecure-url");
+  p = policyClient({ allowHttpRedirectUri: true });
+  await refuses("allowHttpRedirectUri does not admit an http registration_client_uri",
+    function () { return p.oa.readClient("http://op.example/reg/1", "rat"); }, "auth-oauth/insecure-url");
+}
+
+// An https issuer cannot name http endpoints in its discovery document, and an
+// endpoint URL handed to the browser follows the policy of one that is dialed.
+async function testEndpointSchemePolicy() {
+  var calls = {
+    authorizationUrl:         [function (o) { return o.authorizationUrl(); }, "authorization_endpoint", "authorizationEndpoint"],
+    endSessionUrl:            [function (o) { return o.endSessionUrl(); }, "end_session_endpoint", "endSessionEndpoint"],
+    checkSessionIframeUrl:    [function (o) { return o.checkSessionIframeUrl(); }, "check_session_iframe", "checkSessionIframe"],
+    clientCredentials:        [function (o) { return o.clientCredentials(); }, "token_endpoint", "tokenEndpoint"],
+    fetchUserInfo:            [function (o) { return o.fetchUserInfo("at", { skipSubCheck: true }); }, "userinfo_endpoint", "userinfoEndpoint"],
+    revokeToken:              [function (o) { return o.revokeToken("t"); }, "revocation_endpoint", "revocationEndpoint"],
+    introspectToken:          [function (o) { return o.introspectToken("t"); }, "introspection_endpoint", "introspectionEndpoint"],
+    registerClient:           [function (o) { return o.registerClient({ redirect_uris: ["https://rp.example/cb"] }); }, "registration_endpoint", "registrationEndpoint"],
+    deviceAuthorization:      [function (o) { return o.deviceAuthorization(); }, "device_authorization_endpoint", "deviceAuthorizationEndpoint"],
+    pushAuthorizationRequest: [function (o) { return o.pushAuthorizationRequest(); }, "pushed_authorization_request_endpoint", "pushedAuthorizationRequestEndpoint"],
+    verifyIdToken:            [function (o) { return o.verifyIdToken(mkToken(o.clientId)); }, "jwks_uri", "jwksUri"],
+  };
+  var names = Object.keys(calls);
+  for (var i = 0; i < names.length; i += 1) {
+    var call = calls[names[i]][0], wire = calls[names[i]][1], opt = calls[names[i]][2];
+    var urls = ["http://evil.example/e", "javascript:alert(1)"];
+    for (var j = 0; j < urls.length; j += 1) {
+      var found = policyClient(null, Object.fromEntries([[wire, urls[j]]]));
+      await refuses(names[i] + ": discovered " + urls[j], function () { return call(found.oa); }, "auth-oauth/insecure-url");
+      var fixed = policyClient(Object.fromEntries([[opt, urls[j]]]));
+      await refuses(names[i] + ": configured " + urls[j], function () { return call(fixed.oa); }, "auth-oauth/insecure-url");
+      check(names[i] + ": " + urls[j] + " received no request", found.sent.length + fixed.sent.length === 0);
+    }
+    var hosts = ["http://evil.example/e", "http://127.0.0.1/e"];
+    for (var h = 0; h < hosts.length; h += 1) {
+      var down = policyClient({ allowHttp: true }, Object.fromEntries([[wire, hosts[h]]]));
+      await refuses(names[i] + ": an https issuer discovering " + hosts[h] + " under allowHttp",
+        function () { return call(down.oa); }, "auth-oauth/insecure-url");
+      check(names[i] + ": the downgraded " + hosts[h] + " received no request", down.sent.length === 0, down.sent);
+    }
+  }
+
+  var par = policyClient({ pushedAuthorizationRequestEndpoint: "https://op.example/par" },
+    { authorization_endpoint: "http://evil.example/a" });
+  await refuses("pushAuthorizationRequest: a refused authorization endpoint",
+    function () { return par.oa.pushAuthorizationRequest(); }, "auth-oauth/insecure-url");
+  check("pushAuthorizationRequest: the refusal precedes the pushed request", par.sent.length === 0, par.sent);
+
+  var lan = policyClient({ allowHttpEndpoints: true, issuer: "http://op.lan" }, { authorization_endpoint: "http://op.lan/a" });
+  check("an http issuer may discover http endpoints under allowHttpEndpoints",
+    (await codeOf(function () { return lan.oa.authorizationUrl(); })) === "NO-THROW");
+  var pinned = policyClient({ allowHttp: true, tokenEndpoint: "http://op.lan/t" }, { token_endpoint: "http://evil.example/t" });
+  check("a configured http endpoint under an https issuer is used with allowHttp",
+    (await codeOf(function () { return pinned.oa.clientCredentials(); })) === "NO-THROW" &&
+    pinned.sent[0] === "http://op.lan/t", pinned.sent);
+  var malformed = policyClient(null, { end_session_endpoint: 5 });
+  await refuses("endSessionUrl: a discovered endpoint that is not a string",
+    function () { return malformed.oa.endSessionUrl(); }, "auth-oauth/bad-url");
 }
 
 async function run() {
@@ -2041,8 +2677,10 @@ async function run() {
         X._verifyParamsForAlg("PS256").saltLength === 32);
   check("_verifyParamsForAlg ES256 → ieee-p1363 dsaEncoding",
         X._verifyParamsForAlg("ES256").dsaEncoding === "ieee-p1363");
-  rejects("_verifyParamsForAlg EdDSA refused for ID-token verify",
-          function () { X._verifyParamsForAlg("EdDSA"); }, "auth-oauth/unsupported-alg");
+  check("_verifyParamsForAlg EdDSA, Ed25519 and Ed448 -> no pre-hash",
+        ["EdDSA", "Ed25519", "Ed448"].every(function (alg) {
+          try { return X._verifyParamsForAlg(alg).hash === null; } catch (_e) { return false; }
+        }));
   rejects("_verifyParamsForAlg HS256 refused (no symmetric ID tokens)",
           function () { X._verifyParamsForAlg("HS256"); }, "auth-oauth/unsupported-alg");
 
@@ -2435,6 +3073,12 @@ async function run() {
   await scenarioBranchFillOffline();
   testHttpOptValidation();
   await testInjectedClientStillHeldToSchemePolicy();
+  await testAcceptedAlgorithmsValidation();
+  await testHttpOptionsAreSeparate();
+  await testEndpointSchemePolicy();
+  await testIsOidcOption();
+  await testRefreshMarkedOnlyWhenSendable();
+  await testOptionalFlowNonceIsCheckedFirst();
 
   console.log("auth-oauth offline checks passed");
 
@@ -2461,6 +3105,10 @@ async function run() {
     await scenarioBranchFillLoopback(base, routes);
     await scenarioInjectedHttpClient(base, routes);
     await scenarioHttpAllowedHosts(base, routes);
+    await scenarioEdwardsIdTokens(base, routes);
+    await scenarioRequiredTokens(base, routes);
+    await scenarioIdTokenRequiredClaims(base, routes);
+    await testCheckOptionsAreNotIgnored(base, routes);
   }, function () { server.close(); });
   console.log("auth-oauth loopback checks passed");
 }

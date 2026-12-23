@@ -21,7 +21,7 @@ docker compose up --build
 
 The compose file mounts a named volume (`wiki-data`) at `/data` so the vault key, SQLite database, and audit chain persist across container restarts. Set `WIKI_ADMIN_PASSWORD` (and any other `WIKI_*` envs from `server.js`) in a `.env` file alongside `docker-compose.yml`, or in the host environment, to pin a stable admin credential. Healthcheck hits `/healthz` every 30 seconds.
 
-The `Dockerfile` is multi-stage (deps build + slim runtime), runs as the unprivileged `nonroot` user, and uses Chainguard's `node:latest-dev` and `node:latest` images as its bases (the engine pin in `package.json` requires `>=26.13.1`, matching the framework's own floor). Argon2id routes through Node's built-in `crypto.argon2*` API, so the image carries no native-module prebuild.
+The `Dockerfile` is multi-stage (deps build + slim runtime), runs as the unprivileged `nonroot` user, and uses Chainguard's `node:latest-dev` and `node:latest` images as its bases (the engine pin in `package.json` requires `>=26.15.1`, matching the framework's own floor). Argon2id routes through Node's built-in `crypto.argon2*` API, so the image carries no native-module prebuild.
 
 For production deploys with TLS terminator + auto Let's Encrypt, see [DEPLOY.md](./DEPLOY.md) — it documents the `docker-compose.prod.yml` overlay that fronts the wiki with Caddy and pulls the published `ghcr.io/blamejs/blamejs-wiki` image instead of building from source.
 
@@ -44,7 +44,7 @@ The wiki is a reference, not a one-off — every in-process primitive the framew
 - `b.middleware.securityHeaders` — HSTS, X-Frame-Options, COOP, COEP, etc.
 - `b.middleware.botGuard` — rejects requests missing real-browser headers
 - `b.middleware.cors` — same-origin only (`allowedOrigins: []`)
-- `b.middleware.rateLimit` — 120 req/min memory token-bucket; `/healthz` skipped
+- `b.middleware.rateLimit` — memory token bucket per client address: 240 requests, refilled at 2 per second; `/healthz` and `/readyz` skipped. `/api/mcp` has a second limit of 50 requests, refilled at 1 per second
 - `b.middleware.cspNonce` — per-request nonce for inline styles/scripts
 - `b.middleware.bodyParser` — form-URL-encoded + JSON
 - `b.middleware.compression` — Brotli + gzip negotiation
@@ -105,8 +105,9 @@ The wiki ships with development-friendly defaults (`vault: { mode: "plaintext" }
 3. Change `db.atRest` to `"encrypted"` (default; requires tmpfs at `/dev/shm` or `BLAMEJS_TMPDIR`)
 4. Change `db.auditSigning.mode` to `"wrapped"`
 5. Deploy behind a TLS-terminating reverse proxy OR enable `b.pqcGate`
-6. Set `WIKI_ADMIN_TRUSTED_PROXIES` to your reverse proxy's CIDR(s) if the wiki sits behind a TLS terminator that injects `x-forwarded-*`. The wiki then peer-gates those headers — `x-forwarded-proto` (cookie Secure flag) and `x-forwarded-for` (the `/admin` CIDR fence) are honoured only when the request arrives via a trusted proxy, so a direct caller can't forge `https` or an allowed IP. Left empty (the default), forwarded headers are ignored and only the real TLS socket / socket address count.
-7. Set `WIKI_ADMIN_PASSWORD` to a strong value managed by your secret-store
+6. Set `WIKI_ADMIN_TRUSTED_PROXIES` to your reverse proxy's CIDR(s) if the wiki sits behind a TLS terminator that injects `x-forwarded-*`. The wiki then peer-gates those headers — `x-forwarded-proto` (cookie Secure flag, and the same-origin check on every form post, login included) and `x-forwarded-for` (the `/admin` CIDR fence and the rate limits) are honored only when the request arrives via a trusted proxy, so a direct caller can't forge `https` or an allowed IP. Left empty (the default), forwarded headers are ignored and only the real TLS socket / socket address count. A browser that reaches the wiki over https through a proxy is then refused with `CORS: origin not allowed` when it logs in or posts a form, and all visitors share the rate limit of the proxy's address.
+7. Set `WIKI_SITE_URL` to the public URL of the site, for example `https://wiki.example.com`. The wiki writes it into canonical links, `sitemap.xml` and `robots.txt` (default `https://blamejs.com`). When it is set, `/api/mcp` answers 403 to a browser request whose `Origin` is not this origin. That includes a request whose `Host` header names another site, as in DNS rebinding. When it is not set, `/api/mcp` accepts a browser request only from its own origin, and only when the host is `localhost`, an IP address, or a name that a trusted proxy forwarded. The wiki does not start when the value is not an http(s) URL
+8. Set `WIKI_ADMIN_PASSWORD` to a strong value managed by your secret-store
 
 ## Trust model for editable page bodies
 

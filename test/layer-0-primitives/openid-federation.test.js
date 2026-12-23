@@ -194,6 +194,38 @@ function testVerifyAlgKtyConfusion() {
     function () { b.auth.openidFederation.verifyEntityStatement(jwt, rsa.jwks); }, /alg-kty-mismatch/);
 }
 
+// A key that signs nothing, or a curve the alg does not name, is refused with
+// a coded error before node:crypto reads the signature.
+function testVerifyEdwardsKeysAreBoundToTheAlg() {
+  function statement(alg, pair) {
+    var jwk = Object.assign(pair.publicKey.export({ format: "jwk" }), { kid: "k" });
+    var input = _b64url(JSON.stringify({ typ: "entity-statement+jwt", alg: alg, kid: "k" })) + "." +
+      _b64url(JSON.stringify(_cfg("https://x", { jwks: { keys: [jwk] } })));
+    return { jwt: input + "." + _b64url(nodeCrypto.sign(null, Buffer.from(input, "ascii"), pair.privateKey)),
+             jwks: { keys: [jwk] } };
+  }
+  function code(jwt, jwks) {
+    try { b.auth.openidFederation.verifyEntityStatement(jwt, jwks); return "NO-THROW"; }
+    catch (e) { return e.code || String(e); }
+  }
+  var ed = nodeCrypto.generateKeyPairSync("ed25519");
+  var ed448 = nodeCrypto.generateKeyPairSync("ed448");
+  var good = statement("EdDSA", ed);
+  check("verify: an EdDSA statement verifies", code(good.jwt, good.jwks) === "NO-THROW");
+  var xJwk = Object.assign(nodeCrypto.generateKeyPairSync("x25519").publicKey.export({ format: "jwk" }), { kid: "k" });
+  var got = code(good.jwt, { keys: [xJwk] });
+  check("verify: an X25519 JWK under EdDSA is refused with a coded error",
+    got === "auth-jwt-external/alg-crv-mismatch", got);
+  var rows = [["Ed25519", ed, "NO-THROW"], ["Ed448", ed448, "NO-THROW"],
+              ["Ed25519", ed448, "auth-jwt-external/alg-crv-mismatch"],
+              ["Ed448", ed, "auth-jwt-external/alg-crv-mismatch"]];
+  rows.forEach(function (row) {
+    var s = statement(row[0], row[1]);
+    var c = code(s.jwt, s.jwks);
+    check("verify: alg " + row[0] + " with an " + row[1].publicKey.asymmetricKeyType + " key gives " + row[2], c === row[2], c);
+  });
+}
+
 function testVerifyPs256() {
   // The PS* padding branch: mint a PS256 statement with an RSA key and verify.
   var rsa = _rsaEntity("rsa-ps");
@@ -933,6 +965,7 @@ async function run() {
   testVerifyKeySelection();
   testVerifyKidless();
   testVerifyAlgKtyConfusion();
+  testVerifyEdwardsKeysAreBoundToTheAlg();
   testVerifyPs256();
   testVerifySignatureAndTime();
   testPolicyGuards();

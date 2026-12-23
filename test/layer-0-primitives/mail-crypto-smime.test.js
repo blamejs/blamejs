@@ -151,6 +151,27 @@ function testSmimeVerifyWrongKeyRefused() {
     threw && threw.code === "mail-crypto/smime/signature-mismatch");
 }
 
+// A SignerInfo whose signature is not the length its algorithm uses is a
+// signature that does not match, for every algorithm verify accepts.
+function testSmimeWrongLengthSignatureRefused() {
+  var pq = require("../../lib/pqc-software");
+  var msg = "body";
+  [["ML-DSA-65", "ml_dsa_65", OID.mldsa65], ["ML-DSA-87", "ml_dsa_87", OID.mldsa87],
+   ["SLH-DSA-SHAKE-256f", "slh_dsa_shake_256f", OID.slhDsaShake256f]].forEach(function (c) {
+    var kp = pq[c[1]].keygen();
+    var attrs = _signedAttrs([
+      _attr(OID_CT_ATTR, asn1.writeOid(OID.data)),
+      _attr(OID_MD_ATTR, asn1.writeOctetString(_sha3_512(Buffer.from(msg, "utf8")))),
+    ]);
+    var der = _craftSignedData({ sigOid: c[2], signedAttrsImplicit: attrs.implicit, signature: Buffer.alloc(5, 1) });
+    var threw = null;
+    try { smime.verify({ message: msg, signature: der, signerPublicKey: kp.publicKey }); }
+    catch (e) { threw = e; }
+    check("verify: a 5-byte " + c[0] + " signature is refused with signature-mismatch",
+      threw && threw.code === "mail-crypto/smime/signature-mismatch", threw && (threw.code + " " + threw.message));
+  });
+}
+
 function testSmimeSignSupportsMlDsa87() {
   var pq = require("../../lib/pqc-software");
   var kp = pq.ml_dsa_87.keygen();
@@ -1442,6 +1463,7 @@ function run() {
   testSmimeSignVerifyRoundtrip();
   testSmimeVerifyTamperRefused();
   testSmimeVerifyWrongKeyRefused();
+  testSmimeWrongLengthSignatureRefused();
   testSmimeSignSupportsMlDsa87();
   testSmimeSignSupportsSlhDsa();
   testSmimeSignBadOpts();

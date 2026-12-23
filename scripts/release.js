@@ -626,7 +626,7 @@ var BACKEND_LIVE_MAP = [
     backend:  "local-services-none",
     match:    ["lib/"],
     services: [],
-    tests:    ["mail-dane-authentication", "mtls-ca", "openid-federation-chain",
+    tests:    ["mail-dane-authentication", "mcp-server", "mtls-ca", "openid-federation-chain",
                "pqc-pkcs8-forward-compat", "sql-fts5-catalog-sqlite",
                "websocket-permessage-deflate", "ws-client-roundtrip"],
   },

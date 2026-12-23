@@ -465,6 +465,23 @@ async function testMiddlewareNoId() {
         body && body.result && body.result.taskId === "t0" && body.id === null);
 }
 
+async function testMiddlewareRefusesNonJsonRpcIds() {
+  // JSON-RPC 2.0 ids are strings, integers or null. Anything else is refused
+  // before the handler runs, and is not echoed back.
+  var ids = ['{"a":1}', "[1]", "true", "1.5"];
+  for (var i = 0; i < ids.length; i += 1) {
+    var ran = false;
+    var mw = b.a2a.middleware.tasks({ handler: function () { ran = true; return {}; } });
+    var req = _mockReq("POST", "application/json", Buffer.from(
+      '{"jsonrpc":"2.0","id":' + ids[i] + ',"method":"tasks/send","params":{"task":{"skill":"summarize"}}}'), []);
+    var res = _mockRes();
+    var body = await _runMwAndDecode(mw, req, res);
+    check("middleware: request id " + ids[i] + " → -32600 with a null id, handler not run",
+          ran === false && body && body.error && body.error.code === -32600 && body.id === null,
+          JSON.stringify(body));
+  }
+}
+
 async function testMiddlewareCancelSuccess() {
   // Exercises the tasks/cancel identifier-validation operand + a cancel handler success.
   var captured = null;
@@ -586,8 +603,31 @@ async function testMiddlewareHandlerFalsyThrow() {
         body && body.error && body.error.code === -32603 && body.error.message === "handler error");
 }
 
+async function testMiddlewareHandlerUnreadableThrow() {
+  // A thrown value may refuse to be read: a getter that throws, or an object
+  // with no string form. Each one is still answered, once, with a -32603.
+  var getter = {};
+  ["rpcCode", "code", "message"].forEach(function (name) {
+    Object.defineProperty(getter, name, { get: function () { throw getter; } });
+  });
+  var thrown = [getter, Object.create(null), { message: Object.create(null) }];
+  for (var i = 0; i < thrown.length; i += 1) {
+    var mw = b.a2a.middleware.tasks({ handler: function () { throw thrown[i]; } });
+    var req = _mockReq("POST", "application/json",
+      Buffer.from('{"jsonrpc":"2.0","id":9,"method":"tasks/get","params":{"taskId":"t1"}}'), []);
+    var res = _mockRes();
+    mw(req, res, function () {});
+    var answered = true;
+    try { await helpers.waitUntil(res._ended, { timeoutMs: 2000, label: "a2a-tasks: unreadable throw answered" }); }
+    catch (_e) { answered = false; }
+    var body = answered ? JSON.parse(res._getBody()) : null;
+    check("middleware: an unreadable thrown value #" + i + " is answered -32603",
+      body !== null && body.id === 9 && body.error.code === -32603 && typeof body.error.message === "string");
+  }
+}
+
 async function testMiddlewareBodyTooLarge() {
-  // A body exceeding maxBytes rejects inside _readBody → outer catch → 400 parse-error.
+  // A body exceeding maxBytes rejects inside _readBody → outer catch → 413 with a JSON-RPC error.
   var handlerRan = false;
   var mw = b.a2a.middleware.tasks({ handler: function () { handlerRan = true; }, maxBytes: 16 });
   var big = Buffer.from(JSON.stringify({
@@ -597,8 +637,8 @@ async function testMiddlewareBodyTooLarge() {
   var req = _mockReq("POST", "application/json", big, []);
   var res = _mockRes();
   var body = await _runMwAndDecode(mw, req, res);
-  check("middleware: oversized body → 400 parse-error, handler not run",
-        res._statusCode() === 400 && body && body.error && body.error.code === -32700 &&
+  check("middleware: oversized body → 413 with a JSON-RPC error, handler not run",
+        res._statusCode() === 413 && body && body.error && body.error.code === -32700 &&
         /could not read request body/.test(body.error.message) && handlerRan === false);
 }
 
@@ -629,6 +669,7 @@ async function run() {
   await testMiddlewareInvalidEnvelope();
   await testMiddlewareMissingParams();
   await testMiddlewareNoId();
+  await testMiddlewareRefusesNonJsonRpcIds();
   await testMiddlewareCancelSuccess();
   await testMiddlewareScopeDenied();
   await testMiddlewareScopeDeniedNoGrantedArray();
@@ -642,6 +683,7 @@ async function run() {
   await testMiddlewareHandlerError();
   await testMiddlewareHandlerErrorRpcCode();
   await testMiddlewareHandlerFalsyThrow();
+  await testMiddlewareHandlerUnreadableThrow();
   await testMiddlewareBodyTooLarge();
   await testAgentCardBadOpts();
   await testAgentCardMiddleware();

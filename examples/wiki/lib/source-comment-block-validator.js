@@ -541,6 +541,10 @@ function validate(config) {
 
     var modNs = rec.module ? _moduleNs(rec.module.tags && rec.module.tags.module) : null;
 
+    if (rec.duplicateModule) {
+      findings.push({ kind: "schema", file: rel, msg: "the file has more than one @module block; only the last is used" });
+    }
+
     // ---- Pass: per-primitive checks ----
     var documentedPrims = {};
     rec.primitives.forEach(function (p) {

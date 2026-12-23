@@ -1913,9 +1913,9 @@ function testFeedbackId() {
 function testToAsciiPunycodeEmptyReturnsNull() {
   // A bare space / bare "xn--" prefix reaches nodeUrl.domainToASCII (no URL
   // delimiter to short-circuit on). Whether that yields "" or the label back
-  // unchanged depends on the runtime: Node 26 returns "" and the length-0 guard
-  // maps it to null, while Node 24.21 returns "xn--" and the guard never fires.
-  // The framework decides this itself, so the answer is the same on both.
+  // unchanged depends on the runtime: Node 20.20.2 returns "" and the length-0
+  // guard maps it to null, while Node 24.21.0 and 26.15.1 return "xn--" and the
+  // guard never fires. The framework decides this itself.
   check("toAscii(' ') → null (empty ACE)", b.mail.toAscii(" ") === null);
   check("toAscii('xn--') → null (empty ACE)", b.mail.toAscii("xn--") === null);
   // An ACE prefix with a payload too short to decode is the same class, and is

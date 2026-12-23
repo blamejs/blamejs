@@ -357,6 +357,10 @@ async function run() {
             "SELECT count(*) AS n FROM information_schema.tables " +
             "WHERE table_name = '_blamejs_break_glass_grants';").trim()));
 
+    // Rows flushed before cluster.init go to the local database. Flushing here makes
+    // that happen on every run; the chain on Postgres still starts at 1.
+    await b.audit.flush();
+
     // Every out-of-band readback here goes through execFileSync("docker", …),
     // which blocks the event loop, so the lease heartbeat cannot fire while one is
     // in flight. At the default 30s lease the blocking windows add up past the TTL
@@ -435,7 +439,10 @@ async function _testAuditRecordAndChain(liveQueryAll) {
   // passed every targeted re-run, because a row that arrives between two
   // assertions moves every number after it.
   await b.audit.flush();
-  var base = _auditRows();
+  var rowsHeld = _auditRows();
+  var base = _auditMax();
+  check("the chain on Postgres is numbered from 1 after rows were flushed locally",
+        rowsHeld > 0 && base === rowsHeld, "rows=" + rowsHeld + " max=" + base);
   var appended = [];
   for (var i = 0; i < events.length; i++) {
     appended.push(await b.audit.record(events[i]));
@@ -464,8 +471,8 @@ async function _testAuditRecordAndChain(liveQueryAll) {
   check("audit.verify walks the live Postgres chain and returns ok:true " +
         "(a valid chain on the operator's external DB must verify)", v.ok === true);
   check("audit.verify counted every stored row",
-        v.ok === true && v.rowsVerified >= base + 4,
-        "rowsVerified=" + v.rowsVerified + " base=" + base);
+        v.ok === true && v.rowsVerified >= rowsHeld + 4,
+        "rowsVerified=" + v.rowsVerified + " rowsHeld=" + rowsHeld);
   if (!v.ok) {
     check("AUDIT-VERIFY DETAIL: verify reports '" + v.reason + "' at row " +
           v.breakAt + " on an untampered live chain", false);
@@ -486,8 +493,8 @@ async function _testAuditRecordAndChain(liveQueryAll) {
   }
   check("chain links across every adjacent row on Postgres " +
         "(row[n].prevHash === row[n-1].rowHash)",
-        linked.length >= base + 4 && brokenAt === null,
-        "rows=" + linked.length + " base=" + base + " brokenAt=" + brokenAt);
+        linked.length >= rowsHeld + 4 && brokenAt === null,
+        "rows=" + linked.length + " rowsHeld=" + rowsHeld + " brokenAt=" + brokenAt);
 
   // Counter primer correctness: a brand-new chain-writer (fresh in-process
   // state via record after flush) must read MAX(monotonicCounter) from the
@@ -499,6 +506,7 @@ async function _testAuditRecordAndChain(liveQueryAll) {
   // also shut the batching handler down, so no framework row can land between
   // the MAX read below and the append that follows it.
   var maxBefore = _auditMax();
+  var rowsBefore = _auditRows();
   var more = await b.audit.record({ action: "system.boot", outcome: "success" });
   check("counter primer read MAX(monotonicCounter) from live Postgres on a " +
         "fresh chain-writer (continued from the live MAX, did not restart at 1)",
@@ -507,8 +515,8 @@ async function _testAuditRecordAndChain(liveQueryAll) {
         " maxBefore=" + maxBefore + " base=" + base +
         " rows_in_pg=" + _auditRows());
   check("the primer-continued append is in the table",
-        _auditRows() >= maxBefore + 1,
-        "rowsNow=" + _auditRows() + " maxBefore=" + maxBefore);
+        _auditRows() === rowsBefore + 1 && _auditMax() === maxBefore + 1,
+        "rowsNow=" + _auditRows() + " rowsBefore=" + rowsBefore + " maxBefore=" + maxBefore);
   return more.monotonicCounter;
 }
 
@@ -603,7 +611,8 @@ async function _testCoercionFidelity() {
   var row = rows[0];
   check("coercion: monotonicCounter is a JS number after clusterStorage.coerceRows " +
         "(node-postgres handed it back as a BIGINT string)",
-        typeof row.monotonicCounter === "number" && row.monotonicCounter === 1);
+        typeof row.monotonicCounter === "number" && row.monotonicCounter ===
+          _psqlNumber('SELECT MIN("monotonicCounter") AS n FROM _blamejs_audit_log;'));
   check("coercion: recordedAt BIGINT coerced to a JS number",
         typeof row.recordedAt === "number");
   check("coercion: nonce BYTEA coerced to a Node Buffer",

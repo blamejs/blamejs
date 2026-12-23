@@ -156,7 +156,7 @@ function _noopProvider() {
   return {
     ensureSchema:  async function () { /* tables created by hand below */ },
     acquireLease:  async function () { return { nodeId: "n", leaseId: "l", fencingToken: 1, expiresAt: Date.now() + 60000 }; },
-    renewLease:    async function (lease) { return lease; },
+    renewLease:    async function (lease) { return Object.assign({}, lease, { expiresAt: Date.now() + 60000 }); },
     releaseLease:  async function () {},
     currentLeader: async function () { return null; },
   };

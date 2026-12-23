@@ -235,6 +235,10 @@ function testExpositionHandlerNegotiation() {
   var weighted = run("text/plain;q=1.0, application/openmetrics-text;q=0");
   check("negotiate: q=0 OpenMetrics loses to q=1 text/plain (Prometheus wins)",
     (weighted.headers["content-type"] || "").indexOf("version=0.0.4") !== -1);
+
+  var excluded = run("text/plain;q=0, */*;q=1");
+  check("negotiate: an excluded text/plain is not brought back by a wildcard",
+    (excluded.headers["content-type"] || "").indexOf("openmetrics-text") !== -1);
 }
 
 // ---- requestMiddleware auto-instrumentation ----

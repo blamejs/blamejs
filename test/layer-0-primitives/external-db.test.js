@@ -1558,8 +1558,136 @@ async function testARefusedInitDrainsThePoolsItBuilt() {
   b.externalDb._resetForTest();
 }
 
+// The breaker opens when the database cannot be reached. An error the database
+// returns for one statement, or one the application throws, does not count.
+async function testBreakerCountsOnlyAnUnavailableDatabase() {
+  var failure = null;
+  function driver() {
+    var d = mkDriver("main");
+    var answer = d.query;
+    d.query = async function (client, sql, params) {
+      if (failure && /widgets/.test(sql)) throw Object.assign(new Error("statement failed"), failure);
+      return answer(client, sql, params);
+    };
+    return d;
+  }
+  function start() {
+    b.externalDb._resetForTest();
+    b.externalDb.init({ backends: { main: Object.assign(driver(), {
+      dialect: "postgres", breaker: { failureThreshold: 3 }, retry: { maxAttempts: 1 },
+    }) } });
+  }
+  function state() { return b.externalDb.listBackends()[0].breakerState; }
+  async function times(n, fn) {
+    var last = null;
+    for (var i = 0; i < n; i++) { try { await fn(); } catch (e) { last = e; } }
+    return last;
+  }
+  function query() { return b.externalDb.query("INSERT INTO widgets VALUES (1)", []); }
+  function transaction() {
+    return b.externalDb.transaction(function (tx) { return tx.query("INSERT INTO widgets VALUES (1)", []); });
+  }
+
+  var answered = [
+    ["a duplicate key",            { code: "23505" }],
+    ["a missing table",            { code: "42P01" }],
+    ["a MySQL missing table",      { code: "ER_NO_SUCH_TABLE", errno: 1146, sqlState: "42S02" }],
+    ["a MySQL duplicate key",      { code: "ER_DUP_ENTRY", errno: 1062, sqlState: "23000" }],
+    ["a SQLite constraint",        { code: "ERR_SQLITE_ERROR", errcode: 2067 }],
+  ];
+  var unavailable = [
+    ["a refused connection",       { code: "ECONNREFUSED" }],
+    ["a database shutting down",   { code: "57P01" }],
+    ["a MySQL connection limit",   { code: "ER_TOO_MANY_USER_CONNECTIONS", errno: 1203, sqlState: "42000" }],
+    ["an error without a code",    {}],
+    ["a standby that is read-only", { code: "25006" }],
+    ["a session timeout",          { code: "25P03" }],
+    ["an unknown commit result",   { code: "40003" }],
+    ["a MySQL statement limit",    { code: "ER_MAX_PREPARED_STMT_COUNT_REACHED", errno: 1461, sqlState: "42000" }],
+  ];
+  for (var run of [["query", query], ["transaction", transaction]]) {
+    for (var one of answered) {
+      failure = one[1];
+      start();
+      var last = await times(5, run[1]);
+      check(run[0] + ": " + one[0] + " leaves the breaker closed", state() === "closed", state());
+      check(run[0] + ": " + one[0] + " still reaches the caller", last && last.code === one[1].code, last && last.code);
+    }
+    for (var other of unavailable) {
+      failure = other[1];
+      start();
+      await times(5, run[1]);
+      check(run[0] + ": " + other[0] + " opens the breaker", state() === "open", state());
+    }
+  }
+
+  failure = null;
+  start();
+  var thrown = await times(5, function () {
+    return b.externalDb.transaction(async function () { throw new Error("order is already paid"); });
+  });
+  check("transaction: an error the application throws leaves the breaker closed", state() === "closed", state());
+  check("transaction: and reaches the caller", thrown.message === "order is already paid", thrown.message);
+
+  failure = { code: "ECONNRESET" };
+  start();
+  await times(5, function () {
+    return b.externalDb.transaction(async function (tx) {
+      try { await tx.query("INSERT INTO widgets VALUES (1)", []); }
+      catch (_e) { throw new Error("could not save the order"); }
+    });
+  });
+  check("transaction: a lost connection counts when the application rethrows its own error",
+    state() === "open", state());
+
+  start();
+  await times(5, function () {
+    return b.externalDb.transaction(async function () {
+      try { await query(); } catch (_e) { throw new Error("could not save the order"); }
+    });
+  });
+  check("transaction: a lost connection in a separate query inside it counts", state() === "open", state());
+
+  failure = null;
+  function startWith(change) {
+    b.externalDb._resetForTest();
+    b.externalDb.init({ backends: { main: Object.assign(driver(), {
+      dialect: "postgres", breaker: { failureThreshold: 3 }, retry: { maxAttempts: 1 },
+    }, change) } });
+  }
+  for (var refusal of [{ code: "42501" }, { code: "ER_BAD_DB_ERROR", errno: 1049, sqlState: "42000" }]) {
+    for (var call of [["query", query], ["transaction", transaction]]) {
+      var refused = refusal;
+      startWith({ connect: async function () { throw Object.assign(new Error("connect refused"), refused); } });
+      await times(5, call[1]);
+      check(call[0] + ": a connection refused with " + refusal.code + " opens the breaker", state() === "open", state());
+    }
+  }
+
+  startWith({ query: function (_client, sql) {
+    return /widgets/.test(sql) ? new Promise(function () {}) : Promise.resolve({ rows: [], rowCount: 0 });
+  } });
+  await times(5, function () {
+    return b.externalDb.transaction(function (tx) {
+      return b.safeAsync.withTimeout(tx.query("SELECT * FROM widgets", []), 20);
+    });
+  });
+  check("transaction: a statement that never answers counts when the application gives up", state() === "open", state());
+
+  startWith({ query: async function (_client, sql) {
+    if (/^ROLLBACK/i.test(sql)) throw Object.assign(new Error("reset"), { code: "ECONNRESET" });
+    return { rows: [], rowCount: 0 };
+  } });
+  thrown = await times(5, function () {
+    return b.externalDb.transaction(async function () { throw new Error("order is already paid"); });
+  });
+  check("transaction: a rollback that loses the connection counts", state() === "open", state());
+  b.externalDb._resetForTest();
+}
+
 async function run() {
   await testNotInitialized();
+  await testBreakerCountsOnlyAnUnavailableDatabase();
   testInitValidation();
   testInitIdempotent();
   await testPickBackend();

@@ -107,6 +107,36 @@ function testFlippedSignatureRefused() {
   check("flipped-bit signature refused", threw === "auth-saml/bad-signature");
 }
 
+// A signature shorter or longer than ML-DSA produces is a bad signature on
+// the redirect-binding request and on the redirect-binding response.
+function testWrongLengthSignatureRefused() {
+  var sp = _newSp();
+  [["ml-dsa-65", "ml_dsa_65"], ["ml-dsa-87", "ml_dsa_87"]].forEach(function (alg) {
+    var kp = pq[alg[1]].keygen();
+    var vopts = { idpVerifyKey: kp.publicKey, idpVerifyAlg: alg[0] };
+    var req = _stripQuery(sp.buildLogoutRequest({ nameId: "x", sessionIndex: "_s",
+      signingKey: kp.secretKey, signingAlg: alg[0] }).redirectUrl);
+    var res = _stripQuery(sp.buildLogoutResponse({ inResponseTo: "_o", destination: "https://idp.example/slo",
+      signingKey: kp.secretKey, signingAlg: alg[0] }).redirectUrl);
+    [["5-byte", 5], ["one byte over", pq[alg[1]].lengths.signature + 1]].forEach(function (len) {
+      var bad = "&Signature=" + encodeURIComponent(Buffer.alloc(len[1], 1).toString("base64"));
+      var reqErr = null;
+      try {
+        sp.parseLogoutRequest(_samlReq(req), Object.assign({ queryString: req.replace(/&Signature=[^&]+/, bad) }, vopts));
+      } catch (e) { reqErr = e; }
+      check("parseLogoutRequest: a " + len[0] + " " + alg[0] + " signature is auth-saml/bad-signature",
+        reqErr && reqErr.code === "auth-saml/bad-signature", reqErr && (reqErr.code + " " + reqErr.message));
+      var resErr = null;
+      try {
+        sp.parseLogoutResponse(decodeURIComponent(res.split("&")[0].slice("SAMLResponse=".length)),
+          Object.assign({ queryString: res.replace(/&Signature=[^&]+/, bad) }, vopts));
+      } catch (e2) { resErr = e2; }
+      check("parseLogoutResponse: a " + len[0] + " " + alg[0] + " signature is auth-saml/bad-signature",
+        resErr && resErr.code === "auth-saml/bad-signature", resErr && (resErr.code + " " + resErr.message));
+    });
+  });
+}
+
 function testMissingSignatureRefused() {
   var sp = _newSp();
   var lr = sp.buildLogoutRequest({ nameId: "x", sessionIndex: "_s" });
@@ -235,6 +265,7 @@ function run() {
   testRoundtripSignedEcdsaSha256();
   testWrongKeyRefused();
   testFlippedSignatureRefused();
+  testWrongLengthSignatureRefused();
   testMissingSignatureRefused();
   testBuildLogoutRequestBadSigningKey();
   testBuildLogoutRequestBadAlg();

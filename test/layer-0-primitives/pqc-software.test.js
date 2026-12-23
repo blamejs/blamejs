@@ -5,8 +5,76 @@
  * b.pqcSoftware — pure-JS post-quantum primitives wrapper.
  */
 
+var nodeCrypto = require("node:crypto");
+
 var b = require("../..");
 var check = require("../helpers/check").check;
+
+// SHA-512 from node:crypto in the hash-function shape prehash() takes.
+function _noblePrehashSha512() {
+  function digest(bytes) {
+    return new Uint8Array(nodeCrypto.createHash("sha512").update(bytes).digest());
+  }
+  digest.outputLen = 64;
+  digest.blockLen = 128;
+  digest.oid = Uint8Array.from([0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03]);
+  digest.create = function () { return nodeCrypto.createHash("sha512"); };
+  return digest;
+}
+
+// A signature of the wrong length does not verify: verify returns false for
+// it, as it does for a tampered one. A bad argument of any other kind still
+// throws, whatever the length of the signature beside it.
+function testWrongLengthSignature() {
+  var pq = b.pqcSoftware;
+  var msg = new TextEncoder().encode("wrong-length signature");
+  function outcome(fn) {
+    try { return String(fn()); }
+    catch (e) { return "threw " + e.name + ": " + e.message; }
+  }
+  pq.listAlgorithms().filter(function (n) { return n.indexOf("ml_kem") !== 0; }).forEach(function (name) {
+    var alg = pq[name];
+    var kp = alg.keygen();
+    var full = alg.lengths.signature;
+    [0, 1, full - 1, full + 1].forEach(function (len) {
+      [new Uint8Array(len), Buffer.alloc(len)].forEach(function (sig) {
+        var got = outcome(function () { return alg.verify(sig, msg, kp.publicKey); });
+        check(name + ".verify returns false for a " + len + "-byte " + sig.constructor.name + " signature",
+              got === "false", got);
+      });
+    });
+    [["a string signature", ["x", msg, kp.publicKey]],
+     ["a null signature", [null, msg, kp.publicKey]],
+     ["a short public key", [new Uint8Array(3), msg, kp.publicKey.slice(1)]],
+     ["a string message", [new Uint8Array(3), "x", kp.publicKey]],
+     ["a context over 255 bytes", [new Uint8Array(3), msg, kp.publicKey, { context: new Uint8Array(256) }]],
+    ].forEach(function (c) {
+      var got = outcome(function () { return alg.verify.apply(alg, c[1]); });
+      check(name + ".verify still throws for " + c[0], got.indexOf("threw ") === 0, got);
+    });
+    check(name + " is the same object on every read", pq[name] === alg);
+  });
+
+  ["ml_dsa_65", "slh_dsa_shake_128f"].forEach(function (name) {
+    var alg = pq[name];
+    var kp = alg.keygen();
+    var good = alg.sign(msg, kp.secretKey);
+    var internalGood = alg.internal.sign(msg, kp.secretKey);
+    check(name + ".verify accepts a valid signature", alg.verify(good, msg, kp.publicKey) === true);
+    check(name + ".internal.verify accepts a valid signature",
+          alg.internal.verify(internalGood, msg, kp.publicKey) === true);
+    var got = outcome(function () { return alg.internal.verify(internalGood.slice(1), msg, kp.publicKey); });
+    check(name + ".internal.verify returns false for a short signature", got === "false", got);
+  });
+
+  var pre = pq.ml_dsa_44.prehash(_noblePrehashSha512());
+  var preKeys = pre.keygen();
+  var preSig = pre.sign(msg, preKeys.secretKey);
+  check("ml_dsa_44.prehash(...).verify accepts a valid signature",
+        pre.verify(preSig, msg, preKeys.publicKey) === true);
+  var preShort = outcome(function () { return pre.verify(preSig.slice(1), msg, preKeys.publicKey); });
+  check("ml_dsa_44.prehash(...).verify returns false for a short signature", preShort === "false", preShort);
+}
 
 function run() {
   // ---- shape ----
@@ -66,6 +134,8 @@ function run() {
   sigTamp[0] = sigTamp[0] ^ 0xFF;                  // allow:raw-byte-literal — tamper byte
   var okTamp = pq.ml_dsa_87.verify(sigTamp, msg, dk.publicKey);
   check("ml_dsa_87.verify tampered fails",         okTamp === false);
+
+  testWrongLengthSignature();
 
   // ---- ml_dsa_65 / ml_dsa_44 keygen smoke ----
   check("ml_dsa_65.keygen ok",                     pq.ml_dsa_65.keygen().publicKey.length > 1000);

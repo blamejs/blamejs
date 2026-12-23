@@ -196,6 +196,27 @@ function testOperatorFingerprintPin() {
     "status=" + none.status);
 }
 
+// A stored signature of the wrong length is an invalid signature, reported
+// with the same code and advice as a forged one of the right length.
+function testWrongLengthSignatureIsInvalid() {
+  var childProcess = require("node:child_process");
+  var path = require("node:path");
+  var REPO_ROOT = path.resolve(__dirname, "..", "..");
+  [["truncated", "AAAA"], ["empty", ""]].forEach(function (c) {
+    var res = childProcess.spawnSync(process.execPath, ["-e",
+      "var id = require.resolve('./lib/vendor/public-suffix-list.data.js');" +
+      "var real = require(id);" +
+      "require.cache[id].exports = Object.assign({}, real, { metadata: Object.assign({}, real.metadata, " +
+      "{ signatureB64: " + JSON.stringify(c[1]) + " }) });" +
+      "try { require('./lib/vendor-data.js').verifyAll(); console.log('ACCEPTED'); }" +
+      "catch (e) { console.log(e.code); }"],
+      { cwd: REPO_ROOT, encoding: "utf8" });
+    check("a " + c[0] + " signature refuses to load with vendor-data/signature-invalid",
+      String(res.stdout).trim() === "vendor-data/signature-invalid",
+      String(res.stdout).trim() + " " + String(res.stderr).slice(0, 200));
+  });
+}
+
 async function run() {
   testSurface();
   testKnownVendorDataEntries();
@@ -208,6 +229,7 @@ async function run() {
   testTamperDetectionViaCloneAndModify();
   testSignatureFingerprintStableAcrossCalls();
   testOperatorFingerprintPin();
+  testWrongLengthSignatureIsInvalid();
 }
 
 module.exports = { run: run };

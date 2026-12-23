@@ -31,6 +31,7 @@ var execFileSync = require("node:child_process").execFileSync;
 var helpers  = require("../helpers");
 var check    = helpers.check;
 var services = require("../helpers/services");
+var migrationOrder = require("../helpers/migration-order");
 var b = require("../../");
 
 var CONTAINER = "blamejs-test-postgres";
@@ -685,6 +686,12 @@ async function _proveExternalDbMigrate() {
   // Clean the planted lock (DELETE direct via psql — the lib may have left
   // the connection's view aborted, but psql is a fresh session).
   _psql("DELETE FROM _blamejs_externaldb_migrations_lock;");
+
+  // ---- a clock that steps back between two migrations ----
+  _psql(migrationOrder.TABLES.map(function (t) { return "DROP TABLE IF EXISTS " + t + ";"; }).join("\n"));
+  await migrationOrder.assertExternalMigrationOrder(b, "migrate", "ops", function (file, at) {
+    _psql("UPDATE _blamejs_externaldb_migrations SET \"appliedAt\" = '" + at + "' WHERE \"name\" = '" + file + "';");
+  });
 
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_e) {}
 }

@@ -56,57 +56,84 @@ async function testRecursiveWatchOverAnUnreadableDirectory() {
   }
 }
 
-// The poll backend's walk reads a tree that can hold tens of thousands of
-// entries on a filesystem where each stat is slow. The first walk used to run
-// inside create() and every walk read one whole directory in a single turn, so
-// the longest event-loop turn grew with the tree. Measured as growth of the
-// longest turn between a small and a large directory, not as a time budget.
-async function testPollWalkHoldsNoTurnThatGrowsWithTheTree() {
-  var SMALL = 500;
-  var LARGE = 8000;
-  var base = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-stall-"));
-  function makeTree(n) {
-    var root = path.join(base, "n" + n);
-    fs.mkdirSync(path.join(root, "big"), { recursive: true });
-    fs.mkdirSync(path.join(root, "side"));
-    fs.writeFileSync(path.join(root, "side", "one.txt"), "x");
-    for (var i = 0; i < n; i += 1) fs.writeFileSync(path.join(root, "big", "f" + i), "x");
-    return root;
-  }
-  var watchers = {};
+// Counts the calls `fn` makes to the callback it is given, and answers the
+// total and the most made in one event-loop turn. A count does not change when
+// another process delays a turn, which a measured pause does.
+async function _mostPerTurn(fn) {
+  var seen = { total: 0, most: 0 };
+  var thisTurn = 0;
+  var ticking = true;
+  function tick() { thisTurn = 0; if (ticking) setImmediate(tick); }
+  setImmediate(tick);
   try {
-    var roots = {};
-    roots[SMALL] = makeTree(SMALL);
-    roots[LARGE] = makeTree(LARGE);
-    var hourMs = b.constants.TIME.hours(1);
+    await fn(function (n) {
+      seen.total += n;
+      thisTurn += n;
+      seen.most = Math.max(seen.most, thisTurn);
+    });
+  } finally { ticking = false; }
+  return seen;
+}
 
-    var initial = await helpers.stallGrowth(async function (n) {
-      var w = b.watcher.create({ root: roots[n], mode: "poll", audit: false, pollIntervalMs: hourMs });
-      try { await w.ready; } finally { w.stop(); }
-    }, { small: SMALL, large: LARGE, floorMs: 10 });
-    check("watcher poll: the first walk holds no event-loop turn that grows with the tree",
-      initial.superlinear === false, "stall ratio " + initial.ratio + " for " + (LARGE / SMALL) + "x the entries");
+// Runs `fn` while counting every file stat and every directory entry read as
+// one list, whichever form of the call the walk uses.
+async function _mostFileReadsPerTurn(fn) {
+  var restore = [];
+  function wrap(target, name, count) {
+    var original = target[name];
+    restore.push(function () { target[name] = original; });
+    target[name] = function () { return count(original.apply(target, arguments)); };
+  }
+  try {
+    return await _mostPerTurn(function (add) {
+      [[fs, "statSync"], [fs, "lstatSync"], [fs.promises, "stat"], [fs.promises, "lstat"]].forEach(function (call) {
+        wrap(call[0], call[1], function (result) { add(1); return result; });
+      });
+      wrap(fs, "readdirSync", function (names) { add(names.length); return names; });
+      wrap(fs.promises, "readdir", function (pending) {
+        return pending.then(function (names) { add(names.length); return names; });
+      });
+      return fn();
+    });
+  } finally { restore.forEach(function (undo) { undo(); }); }
+}
 
-    watchers[SMALL] = b.watcher.create({ root: roots[SMALL], mode: "poll", audit: false, pollIntervalMs: hourMs });
-    watchers[LARGE] = b.watcher.create({ root: roots[LARGE], mode: "poll", audit: false, pollIntervalMs: hourMs });
-    await watchers[SMALL].ready;
-    await watchers[LARGE].ready;
-    var tick = await helpers.stallGrowth(async function (n) {
-      await watchers[n]._flushForTest();
-    }, { small: SMALL, large: LARGE, floorMs: 10 });
-    check("watcher poll: a later walk holds no event-loop turn that grows with one directory",
-      tick.superlinear === false, "stall ratio " + tick.ratio + " for " + (LARGE / SMALL) + "x the entries");
+// The poll backend's walk reads a tree that can hold tens of thousands of
+// entries on a filesystem where each stat is slow, so no event-loop turn may
+// read a whole directory.
+async function testPollWalkHoldsNoTurnThatGrowsWithTheTree() {
+  var COUNT = 8000;
+  var base = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-stall-"));
+  var w = null;
+  try {
+    fs.mkdirSync(path.join(base, "big"));
+    for (var i = 0; i < COUNT; i += 1) fs.writeFileSync(path.join(base, "big", "f" + i), "x");
+
+    var whole = await _mostFileReadsPerTurn(async function () {
+      fs.readdirSync(path.join(base, "big")).forEach(function (name) { fs.statSync(path.join(base, "big", name)); });
+    });
+    check("watcher poll: the count sees a directory read in one turn", whole.most >= COUNT, String(whole.most));
+
+    var initial = await _mostFileReadsPerTurn(async function () {
+      w = b.watcher.create({ root: base, mode: "poll", audit: false, pollIntervalMs: b.constants.TIME.hours(1) });
+      await w.ready;
+    });
+    check("watcher poll: the first walk reads the directory across event-loop turns",
+      initial.total >= COUNT && initial.most <= COUNT / 8, JSON.stringify(initial));
+
+    var later = await _mostFileReadsPerTurn(function () { return w._flushForTest(); });
+    check("watcher poll: a later walk reads the directory across event-loop turns",
+      later.total >= COUNT && later.most <= COUNT / 8, JSON.stringify(later));
   } finally {
-    Object.keys(watchers).forEach(function (k) { try { watchers[k].stop(); } catch (_e) { /* best-effort */ } });
+    if (w) { try { w.stop(); } catch (_e) { /* best-effort */ } }
     try { fs.rmSync(base, { recursive: true, force: true }); } catch (_e) { /* best-effort */ }
   }
 }
 
 // After a later poll walk, the watcher compares the new snapshot with the
 // previous one. Both snapshots hold up to pollMaxFiles entries, so the
-// comparison yields between chunks and its longest turn stays flat as the
-// snapshots grow. Measured on in-memory snapshots, where the comparison is the
-// only work.
+// comparison yields between chunks. Every entry differs here, so the paths
+// reported in one turn are the entries compared in it.
 async function testSnapshotComparisonHoldsNoTurnThatGrowsWithTheTree() {
   var compare = b.watcher._comparePollSnapshotsForTest;
   check("watcher poll: the snapshot comparison is reachable for measurement", typeof compare === "function");
@@ -145,11 +172,14 @@ async function testSnapshotComparisonHoldsNoTurnThatGrowsWithTheTree() {
     stoppedFinished === false && stoppedSeen.indexOf("gone.txt") === -1,
     "finished=" + stoppedFinished + " seen=" + JSON.stringify(stoppedSeen));
 
-  var growth = await helpers.stallGrowth(async function (n) {
-    await compare(pairs[n].prev, pairs[n].next, function () {}, function () { return false; });
-  }, { small: SMALL, large: LARGE, floorMs: 10 });
-  check("watcher poll: comparing snapshots holds no event-loop turn that grows with the tree",
-    growth.superlinear === false, "stall ratio " + growth.ratio + " for " + (LARGE / SMALL) + "x the entries");
+  var none = new Map();
+  for (var given of [["added", none, pairs[LARGE].next], ["removed", pairs[LARGE].prev, none]]) {
+    var compared = await _mostPerTurn(function (add) {
+      return compare(given[1], given[2], function () { add(1); }, function () { return false; });
+    });
+    check("watcher poll: " + given[0] + " paths are compared across event-loop turns",
+      compared.total === LARGE + 1 && compared.most <= LARGE / 16, JSON.stringify(compared));
+  }
 }
 
 // A later poll walk can find every file in the tree changed. The changes are

@@ -50,6 +50,8 @@ var codebasePatterns = require("./codebase-patterns.test");
 var sourceCommentBlocksValidator = require("./validate-source-comment-blocks");
 var navCoverageValidator = require("./validate-nav-coverage");
 var siteCoverageValidator = require("./validate-site-coverage");
+var mcpEndpoint = require("./mcp-endpoint");
+var shutdownExit = require("./shutdown-exit");
 
 // DATA_DIR honors a BLAMEJS_E2E_DATA_DIR override so the host e2e and
 // the Linux-container e2e can run in parallel without colliding on
@@ -82,6 +84,7 @@ if (process.env.BLAMEJS_E2E_DATA_DIR && !path.isAbsolute(DATA_DIR)) {
 }
 var ADMIN_EMAIL = "admin-e2e@blamejs.com";
 var ADMIN_PASSWORD = "e2e-test-password-x9k2";
+var SITE_URL = "https://blamejs.com";
 
 // Browser-shaped headers — see test docstring above.
 var BROWSER_HEADERS = {
@@ -98,9 +101,20 @@ var BROWSER_HEADERS = {
 // closed deterministically at teardown.
 var AGENT = new http.Agent({ keepAlive: true, maxSockets: 64 });
 
+// The crawler reads every page in a tight loop, far above the rate one visitor
+// may use. Each request therefore names its own client address, which the wiki
+// believes because _bootApp declares the loopback address a trusted proxy. The
+// rate limits keep their production values.
+var requestsSent = 0;
+function _nextClientAddress() {
+  requestsSent += 1;
+  return "198.18." + ((requestsSent >> 8) & 255) + "." + (requestsSent & 255);
+}
+
 function _request(opts, body) {
   return new Promise(function (resolve, reject) {
     if (opts && opts.agent === undefined) opts.agent = AGENT;
+    opts.headers = Object.assign({ "x-forwarded-for": _nextClientAddress() }, opts.headers);
     var req = http.request(opts, function (res) {
       var chunks = [];
       res.on("data", function (c) { chunks.push(c); });
@@ -137,11 +151,7 @@ async function _bootApp() {
     port:          0,                 // ephemeral
     adminEmail:    ADMIN_EMAIL,
     adminPassword: ADMIN_PASSWORD,
-    // The completeness crawler fetches every nav page + internal link in a
-    // tight loop — far above any human browsing rate. Raise the rate-limit
-    // burst so those checks aren't 429'd; the limiter's own enforcement is
-    // covered by the brute-force lockout assertions below.
-    rateLimitBurst: 100000,
+    siteUrl:       SITE_URL,
   });
 }
 
@@ -228,6 +238,7 @@ async function run() {
   var info = await built.app.listen({ port: 0 });
   var port = info.port;
   console.log("[wiki-e2e] listening on :" + port);
+  var subscription = null;
 
   try {
     var home = await _request({
@@ -363,6 +374,46 @@ async function run() {
     });
     assert("GET / behind a trusted proxy forwarding https emits strong HSTS",
            homeHttps.headers["strict-transport-security"] === "max-age=63072000; includeSubDomains; preload");
+    // A browser posts the page's https origin while the proxy reaches the app
+    // over http, so the origin check has to read the forwarded scheme.
+    var proxiedOrigin = { "x-forwarded-proto": "https", origin: "https://127.0.0.1:" + port };
+    var postHttps = await _request({
+      method: "POST", host: "127.0.0.1", port: port, path: "/login",
+      headers: Object.assign({}, BROWSER_HEADERS, proxiedOrigin, { "content-type": "application/x-www-form-urlencoded" }),
+    }, "email=nobody%40example.com&password=wrong");
+    assert("a same-origin https POST behind a trusted proxy passes the origin check",
+           !/CORS/.test(postHttps.body));
+    var foreignPost = await _request({
+      method: "POST", host: "127.0.0.1", port: port, path: "/login",
+      headers: Object.assign({}, BROWSER_HEADERS, proxiedOrigin,
+        { origin: "https://other.example", "content-type": "application/x-www-form-urlencoded" }),
+    }, "email=nobody%40example.com&password=wrong");
+    assert("a foreign origin behind the same proxy is refused",
+           foreignPost.statusCode === 403 && /CORS/.test(foreignPost.body));
+    // This origin is not the configured site address, so the CSRF check also has
+    // to work it out from Host and the forwarded scheme.
+    var csrfToken = "ab".repeat(32);
+    async function loginThroughProxy(headers) {
+      return _request({
+        method: "POST", host: "127.0.0.1", port: port, path: "/login",
+        headers: Object.assign({}, BROWSER_HEADERS, {
+          cookie: "wiki_csrf=" + csrfToken, "content-type": "application/x-www-form-urlencoded",
+        }, headers),
+      }, "email=nobody%40example.com&password=wrong&csrf=" + csrfToken);
+    }
+    var proxiedLogin = await loginThroughProxy(proxiedOrigin);
+    assert("a form POST passes when the proxy keeps Host and the origin is not the configured one (" + proxiedLogin.statusCode + ")",
+           proxiedLogin.statusCode !== 403);
+    // A proxy that rewrites Host leaves the configured site address as the only
+    // sign that the page's origin is this site.
+    async function loginThroughRewrittenHost(origin) {
+      return loginThroughProxy({ host: "upstream.internal:3000", origin: origin });
+    }
+    var rewrittenPost = await loginThroughRewrittenHost(SITE_URL);
+    assert("a form POST from the site's own origin passes when the proxy rewrites Host (" + rewrittenPost.statusCode + ")",
+           rewrittenPost.statusCode !== 403);
+    assert("a foreign origin is still refused when the proxy rewrites Host",
+           (await loginThroughRewrittenHost("https://other.example")).statusCode === 403);
     assert("GET / links Prism CSS",          /\/vendor\/prism\.css/.test(home.body));
     // Bundler emits hashed filenames: /dist/wiki.<16-hex>.js
     assert("GET / links bundled wiki.js",
@@ -381,6 +432,12 @@ async function run() {
       headers: BROWSER_HEADERS,
     });
     assert("GET /readyz → 200 (db check passes)", ready.statusCode === 200);
+
+    await shutdownExit.check(assert);
+
+    await mcpEndpoint.check({
+      port: port, request: _request, assert: assert, browserHeaders: BROWSER_HEADERS, siteUrl: SITE_URL,
+    });
 
     var welcome = await _request({
       method: "GET", host: "127.0.0.1", port: port, path: "/welcome",
@@ -1312,13 +1369,20 @@ async function run() {
     // `vm.Script` at validation time. Runtime symbol-resolution
     // checking is currently weaker than the legacy fork-per-example
     // path; re-add as a separate gate when needed.
+
+    subscription = await mcpEndpoint.openSubscription(port);
+    assert("an MCP client can hold an event stream open", subscription.statusCode === 200);
   } finally {
     // Close the pool before the server goes away. An idle keep-alive socket
     // outlives the request that opened it and carries no 'error' listener of
     // its own, so a server closing it during shutdown raised ECONNRESET with
     // nothing listening and killed the run after every check had passed.
     try { AGENT.destroy(); } catch (_e) { /* best-effort */ }
-    await built.app.shutdown();
+    var stopped = await built.app.shutdown();
+    if (subscription !== null) {
+      assert("the app shuts down cleanly while an MCP event stream is open", stopped.ok === true);
+      await subscription.ended;
+    }
   }
 
   console.log("");

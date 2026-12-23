@@ -14,7 +14,7 @@ services:
     build:
       context: ../..
       dockerfile: examples/wiki/Dockerfile
-    image: blamejs-wiki:0.11.45
+    image: blamejs-wiki:0.21.10
     container_name: blamejs-wiki
     restart: unless-stopped
     # Graceful-shutdown budget. The app's shutdown orchestrator runs its
@@ -35,11 +35,13 @@ services:
       WIKI_WEBHOOK_SECRET: ${WIKI_WEBHOOK_SECRET:-}
       # Reverse-proxy CIDRs (Caddy / Nginx / Traefik / cloud LB). When
       # set, the wiki peer-gates the forwarded headers: X-Forwarded-For
-      # (the /admin CIDR fence) and X-Forwarded-Proto (the cookie Secure
-      # flag) are honoured ONLY when the request's immediate peer is one
-      # of these, so a direct caller can't forge an allowed IP or claim
-      # https. Empty (default) = ignore forwarded headers and use the
-      # socket address / real TLS state.
+      # (the /admin CIDR fence and the per-client rate limits) and
+      # X-Forwarded-Proto (the cookie Secure flag) are honored ONLY when
+      # the request's immediate peer is one of these, so a direct caller
+      # can't forge an allowed IP or claim https. Empty (default) = ignore
+      # forwarded headers and use the socket address / real TLS state.
+      # Behind a proxy that is not listed here, all visitors share one
+      # rate limit.
       WIKI_ADMIN_TRUSTED_PROXIES: ${WIKI_ADMIN_TRUSTED_PROXIES:-}
       # In-process CIDR fence on /admin paths. Comma-separated CIDRs;
       # empty = no fence (operators using a reverse proxy / NACL
@@ -71,11 +73,12 @@ services:
       # Bind address (default 0.0.0.0). Operators behind a reverse-proxy
       # constraining to localhost set "127.0.0.1".
       WIKI_BIND:                 ${WIKI_BIND:-}
-      # Fully-qualified site URL — emitted in canonical-link headers,
-      # passwordless-login redirects, OAuth client_id callbacks. Required
-      # when running behind a TLS terminator (the wiki can't infer the
-      # public scheme + host from the inbound request when the proxy
-      # rewrites them).
+      # Public URL of the site, for example https://wiki.example.com. The
+      # wiki writes it into canonical links, Open Graph tags, sitemap.xml
+      # and robots.txt (https://blamejs.com when empty). When it is set,
+      # /api/mcp answers 403 to a browser request from any other origin,
+      # including one whose Host header names another site. Set it on every
+      # deployment that other machines can reach.
       WIKI_SITE_URL:             ${WIKI_SITE_URL:-}
       # ---- Network configurability (b.network.bootFromEnv) ----
       # NTP — comma-separated server list, timeout (ms), tunable warn /

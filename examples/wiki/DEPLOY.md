@@ -31,7 +31,8 @@ WIKI_ADMIN_PASSWORD=<a strong passphrase>
 # Recommended once you flip the wiki to wrapped vault mode
 BLAMEJS_VAULT_PASSPHRASE=<a different strong passphrase>
 
-# Optional — defaults shown
+# Optional — defaults shown. Change WIKI_SITE_URL for any other domain.
+WIKI_SITE_URL=https://blamejs.com
 WIKI_ADMIN_EMAIL=admin@blamejs.com
 WIKI_PORT=3008
 LOG_LEVEL=info
@@ -63,6 +64,8 @@ The wiki container reads its configuration from environment. `docker-compose.pro
 |---|---|---|---|
 | `WIKI_ADMIN_PASSWORD` | **yes (production)** | random + printed to stdout once | Seeded admin login. Setting it explicitly avoids the random-on-each-restart pattern. |
 | `WIKI_ADMIN_EMAIL` | no | `admin@blamejs.com` | Seeded admin login email. |
+| `WIKI_SITE_URL` | yes, for any domain other than `blamejs.com` | `https://blamejs.com` | Public URL of the site, as a browser sees it. The wiki writes it into canonical links, Open Graph tags, `sitemap.xml` and `robots.txt`. `/api/mcp` answers 403 to a browser request whose `Origin` is not this origin. The wiki does not start when the value is not an http(s) URL. |
+| `WIKI_ADMIN_TRUSTED_PROXIES` | yes, behind a proxy | `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | Addresses of your reverse proxies. `X-Forwarded-For` and `X-Forwarded-Proto` are read only from these. When the proxy is not listed, all visitors share one rate limit and form posts over https are refused. |
 | `WIKI_PORT` | no | `3008` | HTTP listen port inside the container. Caddy proxies to this; rarely overridden. |
 | `WIKI_DATA_DIR` | no | `/data` | On-disk path the wiki writes vault key + SQLite + audit chain to. Bound to a Docker volume in the compose. |
 | `WIKI_WEBHOOK_URL` | no | unset | Outbound HTTPS endpoint that receives one POST per `wiki.page.edited` event. |
@@ -102,7 +105,8 @@ Every passphrase / webhook secret in the table above is **never** ENV-baked into
 ## Updating to a new version
 
 ```bash
-# Pin the new version in docker-compose.prod.yml (image: ghcr.io/...:vX.Y.Z)
+# Pin the new version in docker-compose.prod.yml. The image tag has no
+# leading "v": git tag vX.Y.Z is image ghcr.io/blamejs/blamejs-wiki:X.Y.Z
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
@@ -164,7 +168,7 @@ Even with a public package, the post-publish smoke-test job logs in via `docker/
 The publish job signs the multi-arch manifest with Sigstore's keyless flow — there's no long-lived key to manage. The signing identity is the workflow itself, attested by GitHub's OIDC issuer. Downstream operators verify before pulling:
 
 ```bash
-cosign verify ghcr.io/<your-org>/blamejs-wiki:<tag> \
+cosign verify ghcr.io/<your-org>/blamejs-wiki:<version> \
   --certificate-identity-regexp "https://github.com/<your-org>/<repo>/.github/workflows/release-container.yml@refs/tags/v.*" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -210,7 +214,7 @@ Pre-requisites the script enforces:
 - Operator wrote `release-notes/v<next>.json` (the only manual content step). The script refuses with a stub template if missing.
 - SSH signing config in place (the script refuses if `git log -1 --pretty='%G?'` doesn't report `G`).
 
-After the tag push, the release-container workflow runs all 5 jobs; on success, image is at `ghcr.io/<your-org>/blamejs-wiki:<tag>` (signed, scanned, smoke-tested). Operators pin the new tag in `docker-compose.prod.yml`'s `image:` line on the deploy host, then `docker compose pull && docker compose up -d`.
+After the tag push, the release-container workflow runs all 5 jobs; on success, image is at `ghcr.io/<your-org>/blamejs-wiki:<version>` (signed, scanned, smoke-tested). `<version>` is the git tag without its leading `v`. The workflow also moves the `<major>.<minor>` and `latest` tags. Operators pin the new version in `docker-compose.prod.yml`'s `image:` line on the deploy host, then `docker compose pull && docker compose up -d`.
 
 Hot-fixes / dry-runs use the `workflow_dispatch` trigger with the `dry_run` input — run the build + scan path without pushing or signing, useful for verifying a Dockerfile change before tagging:
 

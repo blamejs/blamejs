@@ -15,6 +15,7 @@
  * Run standalone: node test/layer-0-primitives/validate-opts-shape.test.js
  */
 var helpers = require("../helpers");
+var b       = helpers.b;
 var check   = helpers.check;
 var validateOpts = require("../../lib/validate-opts");
 var { WebhookDispatcherError, defineClass } = require("../../lib/framework-error");
@@ -342,6 +343,30 @@ function run() {
   check("that code is the namespaced default the call named",
         viaFactory && viaFactory.code === "validate-opts/bad-object",
         String(viaFactory && viaFactory.code));
+
+  _testExpectedValues();
+}
+
+// Only a property that is left out counts as absent.
+function _testExpectedValues() {
+  function OptError(code, msg) { this.code = code; this.message = msg; }
+  function read(name, opts) {
+    var fn = name === "expectedString"
+      ? function () { return b.validateOpts.expectedString(opts, "issuer", "t.verify", OptError, "t/bad-opt"); }
+      : function () { return b.validateOpts.expectedStrings(opts, "issuer", "t.verify", OptError, "t/bad-opt"); };
+    try { return fn(); } catch (e) { return e.code; }
+  }
+  ["expectedString", "expectedStrings"].forEach(function (name) {
+    check(name + ": an absent property answers undefined", read(name, {}) === undefined);
+    check(name + ": a string is returned", read(name, { issuer: "a" }) === "a");
+    [undefined, null, "", 0, false, {}, [], [""], ["a", null]].forEach(function (value) {
+      var got = read(name, { issuer: value });
+      check(name + ": " + JSON.stringify(value) + " is refused", got === "t/bad-opt", String(got));
+    });
+  });
+  check("expectedString: an array is refused", read("expectedString", { issuer: ["a"] }) === "t/bad-opt");
+  check("expectedStrings: an array of strings is returned",
+        read("expectedStrings", { issuer: ["a", "b"] }).join() === "a,b");
 }
 
 module.exports = { run: run };

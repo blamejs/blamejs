@@ -912,7 +912,120 @@ function testUniqueItemsAgreesWithEnumEquality() {
         r.valid === false && /indices 0, 3/.test(r.errors[0].message), r.errors[0] && r.errors[0].message);
 }
 
+// A name from the instance or the schema is data, whatever Object.prototype
+// holds under the same name.
+function testNamesSharedWithObjectPrototype() {
+  var names = ["constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "toLocaleString", "__proto__"];
+  function one(name) { return JSON.parse("{" + JSON.stringify(name) + ":5}"); }
+  function list(accepts) { return names.filter(function (name) { return accepts(one(name), name); }).join(); }
+
+  var closed = b.jsonSchema.compile({ properties: { q: { type: "string" } }, additionalProperties: false });
+  check("additionalProperties: false refuses a name Object.prototype holds",
+    list(function (v) { return closed.isValid(v); }) === "", list(function (v) { return closed.isValid(v); }));
+  var typed = b.jsonSchema.compile({ additionalProperties: { type: "string" } });
+  check("an additionalProperties schema applies to a name Object.prototype holds",
+    list(function (v) { return typed.isValid(v); }) === "");
+  var unevaluated = b.jsonSchema.compile({ allOf: [{ properties: { q: true } }], unevaluatedProperties: false });
+  check("unevaluatedProperties: false refuses a name Object.prototype holds",
+    list(function (v) { return unevaluated.isValid(v); }) === "");
+  check("a declared property may carry a name Object.prototype holds",
+    list(function (v, name) {
+      var declared = JSON.parse("{" + JSON.stringify(name) + ":true}");
+      return b.jsonSchema.isValid({ allOf: [{ properties: declared }], unevaluatedProperties: false }, v);
+    }) === names.join());
+
+  check("a $dynamicAnchor may carry a name Object.prototype holds", names.slice(0, 6).every(function (name) {
+    return code(function () {
+      b.jsonSchema.compile({ $defs: { a: { $dynamicAnchor: name, type: "string" } }, $dynamicRef: "#" + name }).validate("x");
+    }) === "NO-THROW";
+  }));
+  check("a $ref to a name no schema declares does not resolve", names.every(function (name) {
+    return !b.jsonSchema.isValid({ $ref: name }, 1) && !b.jsonSchema.isValid({ $ref: name + "#/a" }, 1);
+  }));
+  check("an $id may carry a name Object.prototype holds", names.every(function (name) {
+    var v = b.jsonSchema.compile({ $defs: { a: { $id: name, type: "string" } }, $ref: name });
+    return v.isValid("x") && !v.isValid(1);
+  }));
+}
+
+function testAdditionalPropertiesSeesOnlyItsOwnSchema() {
+  var s = {
+    $defs: { named: { properties: { name: { type: "string" } } } },
+    $ref: "#/$defs/named", properties: { age: { type: "number" } }, additionalProperties: false,
+  };
+  check("additionalProperties: false refuses a property only a $ref declares", !b.jsonSchema.isValid(s, { name: "a" }));
+  check("additionalProperties: false accepts its own properties", b.jsonSchema.isValid(s, { age: 1 }));
+  check("a patternProperties match is not additional",
+    b.jsonSchema.isValid({ patternProperties: { "^x-": true }, additionalProperties: false }, { "x-a": 1 }));
+}
+
+function testMultipleOfIsExact() {
+  function multiple(of, value) { return b.jsonSchema.isValid({ multipleOf: of }, value); }
+  var refused = [[1, 1.5], [1, 10000000000.5], [7, 7000000000001], [7, 8], [0.01, 10000000000.005], [0.01, 19.995],
+    [3, 9007199254740991], [0.5, 1000000000000.25], [1e-7, 1.00000005], [2, 7e-7], [0.123456789, 1e308], [5, -7]];
+  var accepted = [[1, 10000000000], [7, 7000000000000], [0.01, 19.99], [0.1, 0.3], [0.01, 4.35], [0.01, 1000000000000.55],
+    [0.0001, 0.0075], [1e-7, 3e-7], [2.5, 1e21], [0.5, 1e308], [0.01, 0], [5, -10], [0.01, -19.99]];
+  function wrong(rows, expected) {
+    return rows.filter(function (row) { return multiple(row[0], row[1]) !== expected; }).map(String).join(" ");
+  }
+  check("multipleOf refuses a value that is not a multiple, at any size", wrong(refused, false) === "", wrong(refused, false));
+  check("multipleOf accepts a decimal multiple", wrong(accepted, true) === "", wrong(accepted, true));
+  check("multipleOf refuses a value that is not finite", !multiple(1, Infinity) && !multiple(1, NaN));
+  check("a multipleOf of zero is satisfied by nothing", !multiple(0, 0) && !multiple(0, 5));
+}
+
+// RFC 6901 section 6: a URI fragment is percent-decoded first and read as a
+// JSON Pointer afterwards.
+function testEncodedPointerFragments() {
+  var defs = { "a/b": { type: "string" }, "p%q": { type: "string" }, "p%25q": { type: "number" }, "é": { type: "string" },
+    nested: { inner: { type: "string" } }, named: { $anchor: "named", type: "string" } };
+  ["#/$defs/a~1b", "#%2F$defs%2Fa~1b", "#%2f%24defs/a%7E1b", "#/$defs/p%25q", "#/$defs/%C3%A9", "#/$defs/nested%2Finner",
+    "#n%61med"].forEach(function (ref) {
+    ["", "https://example.com/s"].forEach(function (id) {
+      var schema = Object.assign(id === "" ? {} : { $id: id }, { $defs: defs, $ref: ref });
+      var compiled = b.jsonSchema.compile(schema);
+      check("encoded fragment: " + ref + (id && " under an $id") + " reaches its string schema",
+        compiled.validate("x").valid === true && compiled.validate(5).valid === false,
+        JSON.stringify(compiled.validate("x")));
+    });
+  });
+  ["#%2F$defs%2Fabsent", "#/$defs/%zz", "#%"].forEach(function (ref) {
+    var threw = null;
+    var result = null;
+    try { result = b.jsonSchema.compile({ $defs: defs, $ref: ref }).validate("x"); } catch (e) { threw = e; }
+    check("encoded fragment: " + ref + " is an unresolved reference, not a decoding exception",
+      threw ? /^json-schema\//.test(threw.code) : result.valid === false, String(threw || JSON.stringify(result)));
+  });
+}
+
+// An extending schema overrides the anchor of the tree it refers to, however
+// the reference spells the name.
+function testEncodedDynamicAnchor() {
+  ["#node", "#%6Eode", "#n%6fde", "tree#%6Eode"].forEach(function (ref) {
+    var strict = {
+      $id: "https://example.com/strict", $dynamicAnchor: "node", $ref: "tree", unevaluatedProperties: false,
+      $defs: { tree: {
+        $id: "https://example.com/tree", $dynamicAnchor: "node", type: "object",
+        properties: { data: true, children: { type: "array", items: { $dynamicRef: ref } } },
+      } },
+    };
+    check("$dynamicRef " + ref + ": a valid tree is accepted",
+      b.jsonSchema.isValid(strict, { children: [{ data: 1, children: [] }] }));
+    check("$dynamicRef " + ref + ": the override applies to a child",
+      !b.jsonSchema.isValid(strict, { children: [{ daat: 1 }] }));
+  });
+  check("$dynamicRef: a fragment is decoded once",
+    !b.jsonSchema.validate({ $defs: { a: { $dynamicAnchor: "node" } }, $dynamicRef: "#%256Eode" }, 1).valid);
+  check("$dynamicRef: a malformed escape is an unresolved reference",
+    !b.jsonSchema.validate({ $dynamicAnchor: "node", properties: { p: { $dynamicRef: "#%zz" } } }, { p: 1 }).valid);
+}
+
 async function run() {
+  testEncodedDynamicAnchor();
+  testEncodedPointerFragments();
+  testNamesSharedWithObjectPrototype();
+  testAdditionalPropertiesSeesOnlyItsOwnSchema();
+  testMultipleOfIsExact();
   testValidationCostFollowsInputSize();
   testUniqueItemsAgreesWithEnumEquality();
   testPatternIsScreenedForRedos();
