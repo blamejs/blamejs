@@ -21,7 +21,7 @@
         "server": "sha256:cc0d57ad240275b6d92308683394ce1efd0e00a09890414c3999da3b4a508b62",
         "browser": "sha256:e153627b8c5132c85bab8ba053f7a31c36a0817128118a6d1d6f1ad6af41c92f"
       },
-      "refreshedAt": "2026-12-22T14:57:29.867Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "@noble/hashes": {
       "version": "2.5.1",
@@ -48,7 +48,7 @@
       "hashes": {
         "browser": "sha256:7c85082e54292d3b0c696ef385be9824d5a8691ba83af11c76f754e06fe556c3"
       },
-      "refreshedAt": "2026-12-22T14:57:29.867Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "@noble/curves": {
       "version": "2.5.2",
@@ -70,7 +70,7 @@
       "hashes": {
         "server": "sha256:cda06363b233ef00ab3fc38c1f89ba8364b4cc491ee4121e10c811910f3bd776"
       },
-      "refreshedAt": "2026-12-22T14:57:29.867Z",
+      "refreshedAt": "2026-12-23T23:39:08.773Z",
       "components": {
         "@noble/hashes": {
           "url": "https://github.com/paulmillr/noble-hashes",
@@ -114,7 +114,7 @@
         "server": "sha256:f549615f4ffc27226a7eacaf88a50ca03bafdb8e82a0ab4004bd791ee006816a",
         "browser": "sha256:f5f13590c664bff6efef5d7885d6e2f77838be10a2693afe74ff22f4d2765119"
       },
-      "refreshedAt": "2026-12-22T14:57:29.867Z",
+      "refreshedAt": "2026-12-23T23:39:08.773Z",
       "components": {
         "@noble/hashes": {
           "url": "https://github.com/paulmillr/noble-hashes",
@@ -148,7 +148,7 @@
       },
       "runtime_artifact": "lib/vendor/common-passwords-top-10000.data.js",
       "integrity_layers": "sha256 + sha3-512 + SLH-DSA-SHAKE-256f signature + in-payload canary (where applicable)",
-      "refreshedAt": "2026-12-22T14:57:29.867Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "bimi-trust-anchors": {
       "version": "operator-managed",
@@ -173,7 +173,7 @@
       },
       "runtime_artifact": "lib/vendor/bimi-trust-anchors.data.js",
       "integrity_layers": "sha256 + sha3-512 + SLH-DSA-SHAKE-256f signature + in-payload canary (where applicable)",
-      "refreshedAt": "2026-12-22T14:57:29.867Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "publicsuffix-list": {
       "version": "master",
@@ -186,14 +186,14 @@
         "data_js": "lib/vendor/public-suffix-list.data.js"
       },
       "bundler": "curl https://publicsuffix.org/list/public_suffix_list.dat",
-      "bundledAt": "2026-12-22T00:00:00Z",
+      "bundledAt": "2026-12-23T00:00:00Z",
       "hashes": {
-        "server": "sha256:aaa47947421270890bdeb04bb93de5cba1942a14a364178bdc183fe78746d830",
-        "data_js": "sha256:9c5a9ed25ccc4eb767e64fc05679c0d0677ab3e8ebdd7c33361d1ac0bdc3ba59"
+        "server": "sha256:b018754bd28217a1a31cc5139b06cc4b31ebe4a8d08348f56018d329868a1e6b",
+        "data_js": "sha256:6c24d60cf63797f451de0da97e65a2c068f051a90d674d7cc88ddf12b4b7411e"
       },
       "runtime_artifact": "lib/vendor/public-suffix-list.data.js",
       "integrity_layers": "sha256 + sha3-512 + SLH-DSA-SHAKE-256f signature + in-payload canary (where applicable)",
-      "refreshedAt": "2026-12-22T14:57:29.867Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "@blamejs/pki": {
       "version": "0.9.14",
@@ -221,7 +221,7 @@
       "hashes": {
         "server": "sha256:ca5ee9f934b895591cdf78401cc5939cddf0c7a0bd778019adebced61e9cae53"
       },
-      "refreshedAt": "2026-12-22T14:57:29.867Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     }
   }
 }

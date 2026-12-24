@@ -50,6 +50,8 @@ function _makeDockerMysqlDriver() {
   return {
     connect: async function () { return { id: 1 }; },
     query: async function (_client, sql, params) {
+      // execFileSync blocks the process, so let the lease renewal timer run first.
+      await new Promise(function (resolve) { setImmediate(resolve); });
       params = params || [];
       var bound = _bindParams(sql, params);
       var t = bound.trim();
