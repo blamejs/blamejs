@@ -2359,7 +2359,7 @@ async function testApiEncryptHttpClientEmptyAndNonJsonBodies() {
     try { await enc.request(Object.assign({ path: "/junk", body: { x: 1 } }, common)); }
     catch (e) { threw = e; }
     check("httpClient non-JSON body: CLIENT_RESPONSE_NOT_JSON",
-          threw && threw.code === "api-encrypt/client-response-not-json");
+          threw && threw.code === "api-encrypt/client-response-not-json" && threw.upstream === true);
   } finally {
     server.close();
   }

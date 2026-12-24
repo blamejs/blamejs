@@ -289,6 +289,7 @@ function testShapeChecksAgreeWithThePatternsTheyReplaced() {
   testRegexPatternsAreScreened(s);
   testRecursiveLazyFactoryParsesSmallValues();
   testRepeatedValidationOfOneValueCostsItsSize(s);
+  testMultipleOfIsExact(s);
   testFreshRecursiveSchemaValidatesLikeAResolvedOne(s);
   testFrozenSchemasValidate(s);
 }
@@ -704,6 +705,19 @@ function testRepeatedValidationOfOneValueCostsItsSize(s) {
         failingDeep.ok === false && failingDeep.errors.length === 1 &&
         failingDeep.errors[0].code === "safe-schema/evaluation-limit",
         failingDeep.ok ? "ok" : failingDeep.errors.length + " errors, first " + failingDeep.errors[0].code);
+}
+
+// multipleOf compares the decimal values, at any size.
+function testMultipleOfIsExact(s) {
+  [[5, 15], [0.1, 0.3], [0.01, 19.99], [1, 9007199254740991], [0.5, -2.5], [3, 0],
+    [10, 1e23], [1e22, 1e23], [1e300, -1e301]].forEach(function (pair) {
+    check("safeSchema: " + pair[1] + " is a multiple of " + pair[0],
+          s.number().multipleOf(pair[0]).safeParse(pair[1]).ok === true);
+  });
+  [[5, 7], [1, 1e-10], [1, 1.0000000001], [0.01, 10000000000.005], [7, 7000000000001], [3, 1e23]].forEach(function (pair) {
+    check("safeSchema: " + pair[1] + " is not a multiple of " + pair[0],
+          s.number().multipleOf(pair[0]).safeParse(pair[1]).ok === false);
+  });
 }
 
 module.exports = { run: run };

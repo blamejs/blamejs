@@ -103,7 +103,34 @@ async function testPlain200StillCompresses() {
     res._body().length > 0 && res._body().length < body.length);
 }
 
+// An event stream passes through as written, so each event reaches the client
+// when the handler writes it. The type is matched without case or parameters,
+// and an explicit contentTypes entry does not turn compression back on.
+function testEventStreamNotCompressed() {
+  var types = ["text/event-stream", "text/event-stream; charset=utf-8", "Text/Event-Stream"];
+  var configs = [{ threshold: 0 }, { threshold: 0, contentTypes: ["text/event-stream"] }];
+  types.forEach(function (type) {
+    configs.forEach(function (config) {
+      ["gzip", "br"].forEach(function (encoding) {
+        [true, false].forEach(function (viaWriteHead) {
+          var res = _fakeRes();
+          var label = type + " / " + encoding + (viaWriteHead ? " / writeHead" : " / setHeader") +
+            (config.contentTypes ? " / listed" : "");
+          b.middleware.compression(config)({ headers: { "accept-encoding": encoding } }, res, function () {});
+          if (viaWriteHead) res.writeHead(200, { "Content-Type": type });
+          else res.setHeader("Content-Type", type);
+          res.write("data: one\n\n");
+          check("event stream carries no Content-Encoding: " + label, !res.getHeader("content-encoding"));
+          check("event reaches the socket when written: " + label, res._body().toString("utf8") === "data: one\n\n");
+          res.end();
+        });
+      });
+    });
+  });
+}
+
 async function run() {
+  testEventStreamNotCompressed();
   testPartialContent206NotCompressed();
   testContentRange200NotCompressed();
   await testPlain200StillCompresses();

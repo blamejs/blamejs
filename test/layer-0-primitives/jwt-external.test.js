@@ -501,8 +501,7 @@ async function testClaimValidation() {
 
 // ---- verifyExternal: keyResolver value shapes ----
 // A keyResolver may return a KeyObject, a public JWK, a PEM string, or a PEM
-// Buffer — each imports and verifies. (PEM / KeyObject / Buffer carry no kty
-// surface so the alg↔kty cross-check applies to the JWK shape only.)
+// Buffer. Each imports and verifies.
 async function testKeyResolverShapes() {
   var kp = _rsaKp();
   var pubPem = kp.publicKey.export({ type: "spki", format: "pem" });
@@ -520,6 +519,65 @@ async function testKeyResolverShapes() {
     });
     check("keyResolver returns " + shapes[i].name + " → verifies", rv.claims.sub === "u1");
   }
+}
+
+// Every key shape a keyResolver may return is compared with the token's alg.
+// A KeyObject or PEM carries no `kty`, so the comparison reads the key itself.
+async function testKeyResolverKeyIsBoundToTheAlg() {
+  var p384 = nodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-384" });
+  function mint(alg, priv, hash, signOpts) {
+    var input = _b64url(JSON.stringify({ alg: alg, kid: "k1" })) + "." +
+      _b64url(JSON.stringify({ sub: "u1", exp: _nowSec + 300 }));                            // allow:raw-byte-literal — 5min
+    return input + "." + _b64url(nodeCrypto.sign(hash, Buffer.from(input, "ascii"), Object.assign({ key: priv }, signOpts)));
+  }
+  // A P-384 key signing under ES256: the signature itself is valid.
+  var token = mint("ES256", p384.privateKey, "sha256", { dsaEncoding: "ieee-p1363" });
+  var pem = p384.publicKey.export({ type: "spki", format: "pem" });
+  var shapes = [["KeyObject", p384.publicKey], ["PEM string", pem], ["PEM Buffer", Buffer.from(pem)]];
+  for (var i = 0; i < shapes.length; i += 1) {
+    await _expectCode("keyResolver returns a P-384 " + shapes[i][0] + " for alg ES256 → alg-key-mismatch",
+      token, { algorithms: ["ES256"], keyResolver: _constResolver(shapes[i][1]) }, /\/alg-key-mismatch$/);
+  }
+  await _expectCode("keyResolver returns an RSA KeyObject for alg ES256 → alg-key-mismatch",
+    token, { algorithms: ["ES256"], keyResolver: _constResolver(_rsaKp().publicKey) }, /\/alg-key-mismatch$/);
+  var x = nodeCrypto.generateKeyPairSync("x25519").publicKey;
+  var ed = nodeCrypto.generateKeyPairSync("ed25519");
+  var edToken = mint("EdDSA", ed.privateKey, null);
+  await _expectCode("keyResolver returns an X25519 KeyObject for alg EdDSA → alg-key-mismatch",
+    edToken, { algorithms: ["EdDSA"], keyResolver: _constResolver(x) }, /\/alg-key-mismatch$/);
+  await _expectCode("an X25519 JWK for alg EdDSA → alg-crv-mismatch",
+    edToken, { algorithms: ["EdDSA"], jwks: [Object.assign(x.export({ format: "jwk" }), { kid: "k1" })] },
+    /\/alg-crv-mismatch$/);
+  await _expectCode("keyResolver returns a secret KeyObject → alg-key-mismatch",
+    edToken, { algorithms: ["EdDSA"], keyResolver: _constResolver(nodeCrypto.createSecretKey(Buffer.alloc(32, 1))) },
+    /\/alg-key-mismatch$/);
+}
+
+// RFC 9864 fully-specified names: each accepts its own curve only.
+async function testFullySpecifiedEdwardsAlgs() {
+  var pairs = { Ed25519: nodeCrypto.generateKeyPairSync("ed25519"), Ed448: nodeCrypto.generateKeyPairSync("ed448") };
+  var names = Object.keys(pairs);
+  for (var i = 0; i < names.length; i += 1) {
+    var name = names[i];
+    var other = names[1 - i];
+    var jwk = Object.assign(pairs[name].publicKey.export({ format: "jwk" }), { kid: "k1" });
+    var token = null;
+    try { token = b.auth.jws.sign({ sub: "u1", exp: _nowSec + 300 }, { privateKey: pairs[name].privateKey, alg: name, kid: "k1" }); }   // allow:raw-byte-literal — 5min
+    catch (_e) { token = null; }
+    check("jws.sign: alg " + name + " signs with its own key type", token !== null && _hdrAlg(token) === name);
+    var rv = null;
+    try { rv = await b.auth.jwt.verifyExternal(String(token), { algorithms: [name], jwks: [jwk] }); }
+    catch (_e) { rv = null; }
+    check("verifyExternal: alg " + name + " verifies", rv !== null && rv.claims.sub === "u1");
+    await _expectCode("verifyExternal: alg " + name + " refuses an " + other + " JWK",
+      _unsigned({ alg: name, kid: "k1" }, { exp: _nowSec + 300 }),                           // allow:raw-byte-literal — 5min
+      { algorithms: [name], jwks: [Object.assign(pairs[other].publicKey.export({ format: "jwk" }), { kid: "k1" })] },
+      /\/alg-crv-mismatch$/);
+    _expectSignCode("jws.sign: alg " + name + " refuses an " + other + " key",
+      { sub: "u1" }, { privateKey: pairs[other].privateKey, alg: name }, /sign-alg-key-mismatch/);
+  }
+  check("jws.sign: an Ed25519 key with no explicit alg signs as EdDSA",
+    _hdrAlg(b.auth.jws.sign({ sub: "u1" }, { privateKey: pairs.Ed25519.privateKey })) === "EdDSA");
 }
 
 // ---- verifyExternal: keyResolver rejections ----
@@ -614,6 +672,8 @@ async function run() {
   await testSignatureVerification();
   await testClaimValidation();
   await testKeyResolverShapes();
+  await testKeyResolverKeyIsBoundToTheAlg();
+  await testFullySpecifiedEdwardsAlgs();
   await testKeyResolverRejections();
   await testJwsSignKeyImport();
 }

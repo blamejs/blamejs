@@ -18,6 +18,7 @@
  * the connection that found that out.
  */
 
+var nodeCrypto = require("node:crypto");
 var dgram = require("node:dgram");
 var http2 = require("node:http2");
 var net = require("node:net");
@@ -750,8 +751,18 @@ async function _bindPlainDns(zone) {
   var answer = _answerHandler(zone, stats);
   var udp = dgram.createSocket("udp4");
   udp.on("message", function (msg, rinfo) { udp.send(answer(msg), rinfo.port, rinfo.address); });
-  await new Promise(function (resolve) { udp.bind(0, "127.0.0.1", resolve); });
-  stats.port = udp.address().port;
+  // Windows can reserve hundreds of adjacent TCP ports in the range it hands out
+  // for port 0, so a free UDP port there may never be free for TCP as well.
+  stats.port = 10000 + nodeCrypto.randomInt(20000);
+  try {
+    await new Promise(function (resolve, reject) {
+      udp.once("error", reject);
+      udp.bind(stats.port, "127.0.0.1", function () { udp.removeListener("error", reject); resolve(); });
+    });
+  } catch (e) {
+    udp.close();
+    throw e;
+  }
   var tcp = net.createServer(function (sock) {
     var got = Buffer.alloc(0);
     sock.on("error", function () { /* fixture best-effort */ });

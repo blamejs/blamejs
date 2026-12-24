@@ -4,6 +4,11 @@
 "use strict";
 // Thin entrypoint — all dispatch logic lives in lib/cli.js so it can
 // be driven from tests without spawning a child process.
+var unsupportedNode = require("../lib/constants")._unsupportedNode(process.versions.node);
+if (unsupportedNode !== null) {
+  process.stderr.write(unsupportedNode + "\n");
+  process.exit(1);
+}
 var cli = require("../lib/cli");
 
 cli.main(process.argv.slice(2)).then(

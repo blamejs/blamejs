@@ -41,6 +41,12 @@ async function run() {
   var env2  = b.a2a.signCard(card2, kp.privateKey, { audit: false });
   var v3    = b.a2a.verifyCard(env2, kp.publicKey, { expectedIssuer: "acme.example", audit: false });
   check("verifyCard issuer mismatch", v3.valid === false && v3.reason === "issuer-mismatch");
+  [undefined, null, "", 0, ["acme.example"]].forEach(function (value) {
+    var got = "NO-THROW";
+    try { b.a2a.verifyCard(env2, kp.publicKey, { expectedIssuer: value, audit: false }); }
+    catch (e) { got = e.code; }
+    check("verifyCard: expectedIssuer " + JSON.stringify(value) + " -> a2a/bad-opt", got === "a2a/bad-opt", got);
+  });
 
   // Expired
   var env3 = b.a2a.signCard(b.a2a.createCard({ issuer: "x", agentId: "y", capabilities: [] }),

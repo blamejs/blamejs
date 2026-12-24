@@ -518,9 +518,9 @@ function testPolicyVocabularyIsEnforced() {
 
 function testAceLabelsCarryPayload() {
   // `url.domainToASCII` maps rather than validates, and its answer for a
-  // payload-less ACE label differs by Node version: 24.21.0 returns the label
-  // unchanged where 26 returns "". A caller testing only for "" accepts `xn--`
-  // on one runtime and refuses it on the other, so the framework decides it.
+  // payload-less ACE label differs by Node version: 20.20.2 returns "" where
+  // 24.21.0 and 26.15.1 return the label unchanged. A caller testing only for
+  // "" accepts `xn--` on a supported release, so the framework decides it.
   [
     ["xn--",              false],
     ["xn--a",             false],

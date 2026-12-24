@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "frameworkVersion": "0.21.9",
-  "createdAt": "2026-11-21T04:57:11.689Z",
+  "frameworkVersion": "0.21.10",
+  "createdAt": "2026-12-24T07:59:14.192Z",
   "exports": {
     "a2a": {
       "type": "object",
@@ -6595,6 +6595,10 @@
           "valueType": "string"
         },
         "DEV_USAGE": {
+          "type": "primitive",
+          "valueType": "string"
+        },
+        "MCP_USAGE": {
           "type": "primitive",
           "valueType": "string"
         },
@@ -47225,6 +47229,15 @@
             }
           }
         },
+        "docs": {
+          "type": "object",
+          "members": {
+            "catalog": {
+              "type": "function",
+              "arity": 1
+            }
+          }
+        },
         "elicitation": {
           "type": "object",
           "members": {
@@ -47240,12 +47253,21 @@
         },
         "refuse": {
           "type": "function",
-          "arity": 4
+          "arity": 5
         },
         "sampling": {
           "type": "object",
           "members": {
             "guard": {
+              "type": "function",
+              "arity": 1
+            }
+          }
+        },
+        "server": {
+          "type": "object",
+          "members": {
+            "create": {
               "type": "function",
               "arity": 1
             }
@@ -50707,7 +50729,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -50754,7 +50776,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -50888,7 +50910,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -50935,7 +50957,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -51018,7 +51040,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -51065,7 +51087,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -51136,7 +51158,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -51183,7 +51205,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -51254,7 +51276,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -51301,7 +51323,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -51565,7 +51587,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -51612,7 +51634,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -51683,7 +51705,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -51730,7 +51752,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -51801,7 +51823,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -51848,7 +51870,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -51919,7 +51941,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -51966,7 +51988,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -52037,7 +52059,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -52084,7 +52106,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         },
@@ -52155,7 +52177,7 @@
                 },
                 "verify": {
                   "type": "function",
-                  "arity": 3
+                  "arity": 4
                 }
               }
             },
@@ -52202,7 +52224,7 @@
             },
             "verify": {
               "type": "function",
-              "arity": 3
+              "arity": 4
             }
           }
         }
@@ -52893,6 +52915,10 @@
           "arity": 3
         },
         "makeSkipMatcher": {
+          "type": "function",
+          "arity": 2
+        },
+        "mediaTypeQuality": {
           "type": "function",
           "arity": 2
         },

@@ -841,16 +841,6 @@ function _req(port, opts) {
   });
 }
 
-// Tolerant request — resolves { refused:true } if the socket resets (the
-// oversize-upload responder writes 413 then destroys the request stream, a
-// respond-then-reset race). Either a 413 read OR a reset proves refusal.
-function _reqSafe(port, opts) {
-  return _req(port, opts).then(
-    function (r) { return r; },
-    function (_e) { return { refused: true, status: 0, headers: {}, body: "" }; }
-  );
-}
-
 // Open an SSE / streaming response; resolve on the response head so we can
 // read status + a live-growing buffer, then abort.
 function _openSse(port, path, headers) {
@@ -1291,10 +1281,8 @@ async function testUploadHandler() {
   });
   var sCap = await _startHttp(jmapCap, {});
   try {
-    var rOver = await _reqSafe(sCap.port, { method: "POST", path: "/jmap/upload/A1", body: Buffer.alloc(64, 0x41) });
-    check("upload oversize → not accepted (refused)", rOver.status !== 201);
-    check("upload oversize → 413 or connection reset",
-      rOver.status === 413 || rOver.refused === true);
+    var rOver = await _req(sCap.port, { method: "POST", path: "/jmap/upload/A1", body: Buffer.alloc(64, 0x41) });
+    check("upload oversize → 413", rOver.status === 413, rOver.status);
   } finally { await _stop(sCap.server); }
 
   // 5i. uploadBlob returns bad meta (no blobId) → 500 serverFail
@@ -1798,9 +1786,10 @@ async function testWebSocket() {
 
   // 8i. WebSocketPushEnable whose subscribePush REJECTS → serverFail + rollback
   var jmapReject = b.mail.server.jmap.create({
-    mailStore: { appendMessage: function () {}, subscribePush: function () { return Promise.reject(new Error("sub reject")); } },
+    mailStore: { appendMessage: function () {}, subscribePush: function () { return Promise.reject(rejection); } },
     accountsFor: DEFAULT_ACCOUNTS, methods: {},
   });
+  var rejection = new Error("sub reject");
   var sRj = await _startHttp(jmapReject, {});
   try {
     var c3 = _wsConnect(sRj.port);
@@ -1812,6 +1801,11 @@ async function testWebSocket() {
     await _wsWait(c3, function () { return m3.length >= 1; }, "ws(reject): serverFail");
     check("ws PushEnable subscribe-reject → serverFail",
       JSON.parse(m3[0])["@type"] === "RequestError" && /serverFail/.test(m3[0]));
+    rejection = Object.assign(new Error("private answer"), { upstream: true });
+    c3.send(JSON.stringify({ "@type": "WebSocketPushEnable" }));
+    await _wsWait(c3, function () { return m3.length >= 2; }, "ws(reject): second serverFail");
+    check("ws PushEnable: another server's answer is not sent to the client",
+      /A request to another service failed\./.test(m3[1]) && !/private answer/.test(m3[1]), m3[1]);
     c3.close(1000, "bye");
   } finally { await _stop(sRj.server); }
 

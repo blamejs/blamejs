@@ -31,6 +31,7 @@ var execFileSync = require("node:child_process").execFileSync;
 var helpers  = require("../helpers");
 var check    = helpers.check;
 var services = require("../helpers/services");
+var migrationOrder = require("../helpers/migration-order");
 var b = require("../../");
 
 var CONTAINER = "blamejs-test-mysql";
@@ -49,6 +50,8 @@ function _makeDockerMysqlDriver() {
   return {
     connect: async function () { return { id: 1 }; },
     query: async function (_client, sql, params) {
+      // execFileSync blocks the process, so let the lease renewal timer run first.
+      await new Promise(function (resolve) { setImmediate(resolve); });
       params = params || [];
       var bound = _bindParams(sql, params);
       var t = bound.trim();
@@ -617,6 +620,12 @@ async function _proveExternalDbMigrate() {
           "message naming the holding process (MySQL keeps the txn alive on dup-key)",
           /lock.held|lock is held/i.test(lockMsg) && /other-process@host@deadbeef/.test(lockMsg));
     _mysqlRoot("DELETE FROM `_blamejs_externaldb_migrations_lock`", DB_NAME);
+
+    // ---- a clock that steps back between two migrations ----
+    migrationOrder.TABLES.forEach(function (t) { _mysqlRoot("DROP TABLE IF EXISTS `" + t + "`", DB_NAME); });
+    await migrationOrder.assertExternalMigrationOrder(b, "migrate (mysql)", "ops", function (file, at) {
+      _mysqlRoot("UPDATE `_blamejs_externaldb_migrations` SET `appliedAt` = '" + at + "' WHERE `name` = '" + file + "'", DB_NAME);
+    });
   }
 
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_e) {}

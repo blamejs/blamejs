@@ -2,7 +2,7 @@
   "_comment": "Vendored dependencies — no npm runtime packages. Use scripts/vendor-update.sh to update.",
   "packages": {
     "@noble/ciphers": {
-      "version": "2.4.0",
+      "version": "2.5.0",
       "license": "MIT",
       "author": "Paul Miller",
       "source": "https://github.com/paulmillr/noble-ciphers",
@@ -15,16 +15,16 @@
         "browser": "lib/vendor/browser/noble-ciphers.mjs"
       },
       "bundler": "esbuild --format=cjs --platform=node (server), esbuild --format=esm --platform=browser (browser)",
-      "bundledAt": "2026-08-27T00:00:00Z",
-      "cpe": "cpe:2.3:a:paulmillr:noble-ciphers:2.4.0:*:*:*:*:node.js:*:*",
+      "bundledAt": "2026-12-22T00:00:00Z",
+      "cpe": "cpe:2.3:a:paulmillr:noble-ciphers:2.5.0:*:*:*:*:node.js:*:*",
       "hashes": {
-        "server": "sha256:acdcf1ba4bde8177cbfcfef22b543022284a1529afb68bc8329303837c8c021e",
-        "browser": "sha256:fc422d85a65c5dc1208066b0156e100c4790be3c8791f644b80524c25d4bc3ee"
+        "server": "sha256:cc0d57ad240275b6d92308683394ce1efd0e00a09890414c3999da3b4a508b62",
+        "browser": "sha256:e153627b8c5132c85bab8ba053f7a31c36a0817128118a6d1d6f1ad6af41c92f"
       },
-      "refreshedAt": "2026-11-21T03:45:26.458Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "@noble/hashes": {
-      "version": "2.4.0",
+      "version": "2.5.1",
       "license": "MIT",
       "author": "Paul Miller",
       "source": "https://github.com/paulmillr/noble-hashes",
@@ -43,15 +43,15 @@
         "browser": "lib/vendor/browser/noble-hashes.mjs"
       },
       "bundler": "esbuild --format=esm --platform=browser (browser only)",
-      "bundledAt": "2026-08-27T00:00:00Z",
-      "cpe": "cpe:2.3:a:paulmillr:noble-hashes:2.4.0:*:*:*:*:node.js:*:*",
+      "bundledAt": "2026-12-22T00:00:00Z",
+      "cpe": "cpe:2.3:a:paulmillr:noble-hashes:2.5.1:*:*:*:*:node.js:*:*",
       "hashes": {
-        "browser": "sha256:0e135cbb496a1b7d15bf36b8c611a8feaad49ced60a03bf916bada78b589aa66"
+        "browser": "sha256:7c85082e54292d3b0c696ef385be9824d5a8691ba83af11c76f754e06fe556c3"
       },
-      "refreshedAt": "2026-11-21T03:45:26.458Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "@noble/curves": {
-      "version": "2.4.0",
+      "version": "2.5.2",
       "license": "MIT",
       "author": "Paul Miller",
       "source": "https://github.com/paulmillr/noble-curves",
@@ -65,21 +65,21 @@
         "server": "lib/vendor/noble-curves.cjs"
       },
       "bundler": "esbuild --format=cjs --platform=node",
-      "bundledAt": "2026-08-27T00:00:00Z",
-      "cpe": "cpe:2.3:a:paulmillr:noble-curves:2.4.0:*:*:*:*:node.js:*:*",
+      "bundledAt": "2026-12-22T00:00:00Z",
+      "cpe": "cpe:2.3:a:paulmillr:noble-curves:2.5.2:*:*:*:*:node.js:*:*",
       "hashes": {
-        "server": "sha256:477359f445eed241ad4ededb84921483c3c97618a160ef78b74bb1a421c17da7"
+        "server": "sha256:cda06363b233ef00ab3fc38c1f89ba8364b4cc491ee4121e10c811910f3bd776"
       },
-      "refreshedAt": "2026-11-21T03:45:26.458Z",
+      "refreshedAt": "2026-12-23T23:39:08.773Z",
       "components": {
         "@noble/hashes": {
           "url": "https://github.com/paulmillr/noble-hashes",
-          "version": "2.4.0"
+          "version": "2.5.1"
         }
       }
     },
     "@noble/post-quantum": {
-      "version": "0.7.1",
+      "version": "0.8.1",
       "license": "MIT",
       "author": "Paul Miller",
       "source": "https://github.com/paulmillr/noble-post-quantum",
@@ -108,21 +108,21 @@
         "browser": "lib/vendor/browser/noble-post-quantum.mjs"
       },
       "bundler": "esbuild --format=cjs --platform=node (server), esbuild --format=esm --platform=browser (browser)",
-      "bundledAt": "2026-08-27T00:00:00Z",
-      "cpe": "cpe:2.3:a:paulmillr:noble-post-quantum:0.7.1:*:*:*:*:node.js:*:*",
+      "bundledAt": "2026-12-22T00:00:00Z",
+      "cpe": "cpe:2.3:a:paulmillr:noble-post-quantum:0.8.1:*:*:*:*:node.js:*:*",
       "hashes": {
-        "server": "sha256:04eaaa4838b43162912c851dd2cab52ab82f56decad8542934171247017a6893",
-        "browser": "sha256:30ceef750bc57ae5f59c5aa7454eafb7aad55d30c261a1b5c538a66c569fc031"
+        "server": "sha256:f549615f4ffc27226a7eacaf88a50ca03bafdb8e82a0ab4004bd791ee006816a",
+        "browser": "sha256:f5f13590c664bff6efef5d7885d6e2f77838be10a2693afe74ff22f4d2765119"
       },
-      "refreshedAt": "2026-11-21T03:45:26.458Z",
+      "refreshedAt": "2026-12-23T23:39:08.773Z",
       "components": {
         "@noble/hashes": {
           "url": "https://github.com/paulmillr/noble-hashes",
-          "version": "2.4.0"
+          "version": "2.5.1"
         },
         "@noble/curves": {
           "url": "https://github.com/paulmillr/noble-curves",
-          "version": "2.4.0"
+          "version": "2.5.2"
         },
         "@noble/ciphers": {
           "url": "https://github.com/paulmillr/noble-ciphers",
@@ -148,7 +148,7 @@
       },
       "runtime_artifact": "lib/vendor/common-passwords-top-10000.data.js",
       "integrity_layers": "sha256 + sha3-512 + SLH-DSA-SHAKE-256f signature + in-payload canary (where applicable)",
-      "refreshedAt": "2026-11-21T03:45:26.458Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "bimi-trust-anchors": {
       "version": "operator-managed",
@@ -173,7 +173,7 @@
       },
       "runtime_artifact": "lib/vendor/bimi-trust-anchors.data.js",
       "integrity_layers": "sha256 + sha3-512 + SLH-DSA-SHAKE-256f signature + in-payload canary (where applicable)",
-      "refreshedAt": "2026-11-21T03:45:26.458Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "publicsuffix-list": {
       "version": "master",
@@ -186,17 +186,17 @@
         "data_js": "lib/vendor/public-suffix-list.data.js"
       },
       "bundler": "curl https://publicsuffix.org/list/public_suffix_list.dat",
-      "bundledAt": "2026-11-20T00:00:00Z",
+      "bundledAt": "2026-12-23T00:00:00Z",
       "hashes": {
-        "server": "sha256:f562c04488a55dbc510d9ede040cdd43ed16dc8eeaf7a67b3fde1c9b20c89c31",
-        "data_js": "sha256:26d70ca8d399e8676ffb730dc5a3ae7a94bc0cd421446a16dfaf85e83797dade"
+        "server": "sha256:b018754bd28217a1a31cc5139b06cc4b31ebe4a8d08348f56018d329868a1e6b",
+        "data_js": "sha256:6c24d60cf63797f451de0da97e65a2c068f051a90d674d7cc88ddf12b4b7411e"
       },
       "runtime_artifact": "lib/vendor/public-suffix-list.data.js",
       "integrity_layers": "sha256 + sha3-512 + SLH-DSA-SHAKE-256f signature + in-payload canary (where applicable)",
-      "refreshedAt": "2026-11-21T03:45:26.458Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     },
     "@blamejs/pki": {
-      "version": "0.9.13",
+      "version": "0.9.14",
       "license": "Apache-2.0",
       "author": "blamejs",
       "source": "https://github.com/blamejs/pki",
@@ -216,12 +216,12 @@
         "server": "lib/vendor/blamejs-pki.cjs"
       },
       "bundler": "esbuild --format=cjs --platform=node --external:crypto --external:node:crypto",
-      "bundledAt": "2026-11-20T00:00:00Z",
-      "cpe": "cpe:2.3:a:blamejs:pki:0.9.13:*:*:*:*:node.js:*:*",
+      "bundledAt": "2026-12-22T00:00:00Z",
+      "cpe": "cpe:2.3:a:blamejs:pki:0.9.14:*:*:*:*:node.js:*:*",
       "hashes": {
-        "server": "sha256:8926a0d757a6bf5eed44b3d576b5f388764fc2bd6b31169bdd054dd4e64eec37"
+        "server": "sha256:ca5ee9f934b895591cdf78401cc5939cddf0c7a0bd778019adebced61e9cae53"
       },
-      "refreshedAt": "2026-11-21T03:45:26.458Z"
+      "refreshedAt": "2026-12-23T23:39:08.773Z"
     }
   }
 }

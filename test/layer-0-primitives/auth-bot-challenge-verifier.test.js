@@ -222,6 +222,8 @@ async function testVerifyProviderFailureSurfaces() {
     threw && threw.name === "BotChallengeError");
   check("provider-rejected code is invalid-token",
     threw && threw.code === "bot-challenge/invalid-token");
+  check("provider-rejected keeps the provider's codes from the visitor",
+    b.problemDetails.fromError(threw).detail === "siteverify rejected token");
   check("error.errorCodes mirrors provider error-codes",
     Array.isArray(threw.errorCodes) &&
     threw.errorCodes[0] === "invalid-input-response" &&
@@ -266,6 +268,7 @@ async function testExpectedHostnameMismatch() {
   catch (e) { threw = e; }
   check("expectedHostname mismatch throws hostname-mismatch", threw &&
     threw.code === "bot-challenge/hostname-mismatch");
+  check("expectedHostname mismatch is marked as another server's answer", threw && threw.upstream === true);
 }
 
 async function testActionAllowlistMismatch() {

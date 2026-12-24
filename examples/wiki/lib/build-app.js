@@ -13,6 +13,7 @@
 //     adminPassword: "...",           // optional; null skips seed
 //     webhookUrl:    null,
 //     webhookSecret: null,
+//     siteUrl:       null,            // public origin, for example "https://wiki.example.com"
 //   });
 //
 // Returns { app, info? } from b.createApp + listen.
@@ -22,6 +23,7 @@ var path = require("node:path");
 var b = require("@blamejs/core");
 var adminRoute = require("../routes/admin");
 var integrationRoutes = require("../routes/integration");
+var mcpRoute = require("../routes/mcp");
 var pagesRoute = require("../routes/pages");
 var symbolIndex = require("./symbol-index");
 var pagesSeeder = require("../seeders/prod/pages/_index");
@@ -71,13 +73,9 @@ async function buildApp(opts) {
   var adminPassword = opts.adminPassword || null;
   var webhookUrl = opts.webhookUrl || null;
   var webhookSecret = opts.webhookSecret || null;
-  // Rate-limit burst (token count). Default: 2 minutes' worth of refill at
-  // 2 tokens/sec, ample for real browsing. Overridable so the e2e link/nav
-  // crawler — which fetches every page in a tight loop, far above any human
-  // rate — isn't 429'd while exercising completeness.
-  var rateLimitBurst = opts.rateLimitBurst !== undefined
-    ? opts.rateLimitBurst
-    : 2 * (b.constants.TIME.minutes(2) / b.constants.TIME.seconds(1));
+  // Rate-limit burst (token count): 2 minutes' worth of refill at 2
+  // tokens/sec, ample for real browsing.
+  var rateLimitBurst = 2 * (b.constants.TIME.minutes(2) / b.constants.TIME.seconds(1));
 
   // ---- Build client assets via b.bundler ----
   // Hashes wiki.js + editor.js into public/dist/<name>.<hash>.js so
@@ -362,6 +360,12 @@ async function buildApp(opts) {
   var auditMode    = b.safeEnv.readVar("WIKI_AUDIT_SIGNING_MODE")
                   || (hasAuditPass ? "wrapped"   : "plaintext");
 
+  // The public address, when the operator set one (WIKI_SITE_URL). Only this
+  // origin may then send a browser request to /api/mcp. Without it the MCP
+  // endpoint compares the Origin header with the address of the request.
+  var siteUrl = opts.siteUrl || null;
+  var mcp = mcpRoute.create({ siteOrigin: siteUrl, trustedProxies: adminTrustedProxies });
+
   // ---- Boot the app ----
   var app = await b.createApp({
     dataDir: dataDir,
@@ -392,16 +396,16 @@ async function buildApp(opts) {
         // on this site's own requests.
         referrerPolicy: "same-origin",
       },
-      botGuard:        { skipPaths: ["/healthz", "/readyz", "/startupz", "/robots.txt", "/sitemap.xml"] },
+      botGuard:        { skipPaths: ["/healthz", "/readyz", "/startupz", "/robots.txt", "/sitemap.xml", mcpRoute.EXACT_PATH] },
       cors: {
-        // No third-party origins — only this app's own forms post
-        // here. The Fetch spec sends an Origin header on every same-
-        // origin POST, so we still need to tell CORS which origin is
-        // "self". For local dev (HTTP, default port) the framework
-        // can infer it from the request; production deployments
-        // behind TLS terminators should pass siteOrigin explicitly.
-        origins:     [],
-        credentials: false,
+        // No third-party origins: only this app's own forms post here. A
+        // browser sends its Origin with each POST, and the framework compares
+        // it with the origin of the request. The scheme of that origin comes
+        // from X-Forwarded-Proto when a trusted proxy sends it. The configured
+        // public origin is listed for a proxy that rewrites the Host header.
+        origins:        siteUrl ? [siteUrl] : [],
+        credentials:    false,
+        trustedProxies: adminTrustedProxies,
       },
       rateLimit: {
         // burst is a TOKEN COUNT, not a duration: 2 minutes' worth of refill at
@@ -413,6 +417,14 @@ async function buildApp(opts) {
         backend:         "memory",
         refillPerSecond: 2,
         burst:           rateLimitBurst,
+        // Behind a reverse proxy every connection comes from the proxy's
+        // address. The client address in X-Forwarded-For is the key when a
+        // trusted proxy sent it, so one visitor cannot use up the limit of
+        // all the others. An IPv6 client is counted by its /64 network.
+        trustedProxies:  adminTrustedProxies,
+        ipKeyMode:       "prefix64",
+        // /api/mcp is not exempt. This limit runs before the body parser and
+        // covers every method; the route adds a lower one for MCP calls.
         skipPaths:       ["/healthz", "/readyz"],
       },
       // cookies + cspNonce + fetchMetadata ride createApp's secure
@@ -423,10 +435,18 @@ async function buildApp(opts) {
       // CSRF double-submit cookie. Integration mode (WIKI_INTEGRATION_TEST=1,
       // never set in production) disables CSRF so test POSTs against
       // /test/* don't have to round-trip a token cookie.
+      // /api/mcp reads no cookie, only answers application/json, and checks
+      // the Origin header itself.
       csrf: integrationMode
         ? false
-        : { cookie: { name: "wiki_csrf" }, fieldName: "csrf" },
+        : {
+          cookie: { name: "wiki_csrf" }, fieldName: "csrf", skipPaths: [mcpRoute.EXACT_PATH],
+          allowedOrigins: siteUrl ? [siteUrl] : [], trustedProxies: adminTrustedProxies,
+        },
     },
+    // An MCP client can hold an event stream open. Closing the MCP server
+    // first ends those streams, so the shutdown does not wait for them.
+    shutdown: { beforeStop: function () { return mcp.close(); } },
     routes: function (router) {
       router.use(healthChecks.middleware());
       // CIDR fence on /admin paths when WIKI_ADMIN_ALLOWED_CIDRS is
@@ -464,7 +484,11 @@ async function buildApp(opts) {
           mtlsCa:          testMtlsCa,
         });
       }
-      router.use(b.middleware.compression());
+      // An MCP response can be a server-sent event stream, which compression
+      // would hold back until the stream ends.
+      router.use(b.middleware.compression({
+        filter: function (req) { return !mcpRoute.isMcpRequest(req); },
+      }));
       router.use(i18n.middleware());
 
       router.use(b.middleware.attachUser({
@@ -503,7 +527,7 @@ async function buildApp(opts) {
         secureProtocol: secureProtocol,
         assets:       assets,
         nonceMw:      nonceMw,
-        siteUrl:      opts.siteUrl || "https://blamejs.com",
+        siteUrl:      siteUrl || "https://blamejs.com",
       };
       // ---- Age-gated demo route ----
       // Demonstrates b.middleware.ageGate riding the full wired stack
@@ -536,6 +560,7 @@ async function buildApp(opts) {
         }));
       });
 
+      mcp.register(router);
       pagesRoute.registerSpecific(router, routeCtx);
       adminRoute.register(router, routeCtx);
       pagesRoute.registerCatchAll(router, routeCtx);

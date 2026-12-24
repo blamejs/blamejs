@@ -761,6 +761,17 @@ async function testReceiptSignerError() {
   });
   await dsr.process(ticket.id);
   var receipt = await dsr.buildReceipt(ticket.id);
+  var remote = _makeDsr({
+    receiptSigner: async function () {
+      throw Object.assign(new Error("HTTP 403: internal signer page"), { statusCode: 403, upstream: true });
+    },
+  });
+  var remoteTicket = await remote.submit({ type: "access", subject: { email: "alice@example.com" } });
+  await remote.process(remoteTicket.id);
+  var remoteReceipt = await remote.buildReceipt(remoteTicket.id);
+  check("receipt: a remote signer's answer is not in the receipt",
+        typeof remoteReceipt.signatureError === "string" &&
+        remoteReceipt.signatureError.indexOf("internal signer page") === -1, remoteReceipt.signatureError);
   check("receipt: signer error captured",
         typeof receipt.signatureError === "string" &&
         receipt.signatureError.indexOf("HSM unavailable") !== -1);

@@ -925,7 +925,8 @@ async function testHttpTransportSuccessAndInterpret() {
       interpret: function () { throw new Error("boom"); },
     }));
     var eThrow = await _sendErr(tThrow, { to: "a@x.com", from: "f@x.com" });
-    check("http: interpret throw → interpret-failed", eThrow && eThrow.code === "mail/vend-interpret-failed");
+    check("http: interpret throw → interpret-failed", eThrow && eThrow.code === "mail/vend-interpret-failed" &&
+      eThrow.upstream === true);
 
     // (e) interpret throws a MailError → passthrough.
     var tMail = b.mail.transports.http(Object.assign({}, base, {
@@ -1654,6 +1655,8 @@ async function testSmtpRejectionCodes(certPair) {
     check("smtp-reject: a rejected BDAT chunk carries its code and is permanent",
       eBd && eBd.statusCode === 552 && eBd.permanent === true,
       JSON.stringify(eBd && { statusCode: eBd.statusCode, permanent: eBd.permanent }));
+    check("smtp-reject: a rejected BDAT chunk is marked as another server's answer",
+      eBd && eBd.upstream === true);
   } finally { await closeServer(stBd); }
 
   // And a 4yz on the same path stays retryable.
@@ -1913,9 +1916,9 @@ function testFeedbackId() {
 function testToAsciiPunycodeEmptyReturnsNull() {
   // A bare space / bare "xn--" prefix reaches nodeUrl.domainToASCII (no URL
   // delimiter to short-circuit on). Whether that yields "" or the label back
-  // unchanged depends on the runtime: Node 26 returns "" and the length-0 guard
-  // maps it to null, while Node 24.21 returns "xn--" and the guard never fires.
-  // The framework decides this itself, so the answer is the same on both.
+  // unchanged depends on the runtime: Node 20.20.2 returns "" and the length-0
+  // guard maps it to null, while Node 24.21.0 and 26.15.1 return "xn--" and the
+  // guard never fires. The framework decides this itself.
   check("toAscii(' ') → null (empty ACE)", b.mail.toAscii(" ") === null);
   check("toAscii('xn--') → null (empty ACE)", b.mail.toAscii("xn--") === null);
   // An ACE prefix with a payload too short to decode is the same class, and is

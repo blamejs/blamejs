@@ -617,6 +617,25 @@ async function testFetchWrongTrustRoot() {
   });
   check("fetch refuses a BLOB that does not anchor to the pinned trust root",
         threw && /chain-not-anchored/.test(threw.code || ""));
+
+  // A cached BLOB answers only for the roots it was verified against. A
+  // concurrent request for the same URL with other roots is verified itself.
+  await _withMockedHttp(_respondWith(token), async function (fm) {
+    var url = "https://cachedroot.invalid/mds3";
+    async function codeOf(roots) {
+      try { await fm.fetch({ url: url, caCertificate: roots }); return "NO-THROW"; }
+      catch (e) { return e.code; }
+    }
+    check("fetch caches a BLOB under its own root", (await codeOf(signer.certPem)) === "NO-THROW");
+    var other = await codeOf(stranger.certPem);
+    check("a cached BLOB is not returned for another root", other === "fido-mds3/chain-not-anchored", other);
+    var byDefault = await codeOf(undefined);
+    check("a cached BLOB is not returned for the default root", byDefault === "fido-mds3/chain-not-anchored", byDefault);
+    url = "https://concurrentroot.invalid/mds3";
+    var both = await Promise.all([codeOf(signer.certPem), codeOf(stranger.certPem)]);
+    check("concurrent fetches with different roots do not share a result",
+          both.join() === "NO-THROW,fido-mds3/chain-not-anchored", both.join());
+  });
 }
 
 async function testFetchUnsupportedAlg() {
@@ -1001,6 +1020,27 @@ async function testFetchAlgKeyTypeMismatch() {
         threw && /bad-signature/.test(threw.code || ""));
 }
 
+async function testFetchRefusesASignatureUnderAnotherAlgsKey() {
+  // The RSA leaf signs SHA-256 with PKCS#1 v1.5 and the header says ES256. The
+  // signature is a valid RSA signature over the signing input, so only the
+  // comparison of the key with the alg refuses it.
+  var rsa = await _makeSelfSignedRsaCert();
+  var payload = {
+    no: 10, nextUpdate: _futureDateString(7),
+    entries: [{ aaguid: "01234567-89ab-cdef-0123-456789abcdef", statusReports: [] }],
+  };
+  var token = _makeBlobSig({ alg: "ES256", typ: "JWT", x5c: [_certDerB64(rsa.certPem)] }, payload,
+    rsa.keyPem, "sha256", { padding: nodeCrypto.constants.RSA_PKCS1_PADDING });
+  var threw = null;
+  await _withMockedHttp(_respondWith(token), async function (fm) {
+    try {
+      await fm.fetch({ url: "https://algkey.invalid/mds3", caCertificate: rsa.certPem, force: true });
+    } catch (e) { threw = e; }
+  });
+  check("fetch refuses an RSA signature declared as ES256",
+        threw !== null && threw.code === "fido-mds3/bad-signature", threw && threw.code);
+}
+
 // ---- fetch: JWS parse-segment adversarial branches ----
 
 async function testFetchBadJwsSegment() {
@@ -1043,7 +1083,7 @@ async function testFetchBadJwsJson() {
     } catch (e) { threw = e; }
   });
   check("fetch refuses a base64url header that is not valid JSON",
-        threw && /bad-jws-json/.test(threw.code || ""));
+        threw && /bad-jws-json/.test(threw.code || "") && threw.upstream === true);
 }
 
 async function testFetchBadX5cElements() {
@@ -1338,6 +1378,7 @@ async function run() {
     await testFetchEs256();
     await testFetchPs256();
     await testFetchAlgKeyTypeMismatch();
+    await testFetchRefusesASignatureUnderAnotherAlgsKey();
     await testFetchBadJwsSegment();
     await testFetchBadJwsJson();
     await testFetchBadX5cElements();

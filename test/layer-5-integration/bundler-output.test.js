@@ -147,7 +147,8 @@ function _esbuildBinaryMatchesPlatform() {
   // win32-x64 binary stays in place. The bundler test only adds
   // value when esbuild can actually run; mismatched binary = skip.
   if (esbuild === null) return false;
-  var expected = "@esbuild/" + process.platform + "-" + process.arch;
+  // The platform packages have no main entry, so the bare name never resolves.
+  var expected = "@esbuild/" + process.platform + "-" + process.arch + "/package.json";
   try { require.resolve(expected); return true; }
   catch (_e) { return false; }
 }

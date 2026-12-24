@@ -352,7 +352,8 @@ services:
   # directly with -x (no clock control, so no SYS_TIME) and serves NTS-KE on
   # 4460/tcp inside the container, published on a host port of its own.
   # chrony advertises its NTP port in an NTPv4 Port record, so the NTP port
-  # is the same inside and outside the container.
+  # is the same inside and outside the container. /run is a tmpfs, because
+  # chronyd refuses to start when a killed container left its PID file there.
   #   nts           default AEAD list; local reference, so it is synchronized
   #   nts-gcmsiv    accepts only AEAD 30 (AES-128-GCM-SIV)
   #   nts-unsynced  no reference: replies carry LI=3 and stratum 0
@@ -365,6 +366,7 @@ services:
       - "[::1]:14460:4460"
       - "127.0.0.1:12301:12301/udp"
       - "[::1]:12301:12301/udp"
+    tmpfs: ["/run"]
     volumes:
       - certs:/certs:ro
       - ./docker/nts/chrony-nts.conf:/etc/chrony/nts.conf:ro
@@ -388,6 +390,7 @@ services:
       - "[::1]:14461:4460"
       - "127.0.0.1:12302:12302/udp"
       - "[::1]:12302:12302/udp"
+    tmpfs: ["/run"]
     volumes:
       - certs:/certs:ro
       - ./docker/nts/chrony-nts-gcmsiv.conf:/etc/chrony/nts.conf:ro
@@ -411,6 +414,7 @@ services:
       - "[::1]:14462:4460"
       - "127.0.0.1:12303:12303/udp"
       - "[::1]:12303:12303/udp"
+    tmpfs: ["/run"]
     volumes:
       - certs:/certs:ro
       - ./docker/nts/chrony-nts-unsynced.conf:/etc/chrony/nts.conf:ro

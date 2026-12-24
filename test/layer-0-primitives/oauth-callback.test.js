@@ -152,11 +152,20 @@ async function _runTests() {
   catch (e) { threw = /malformed-jarm-response/.test(e.code); }
   check("oauth.parseJarmResponse: non-3-segment refused",         threw);
 
+  // The callback runs once the token endpoint is known, so this client names one.
+  var refreshSends = 0;
+  var refresher = b.auth.oauth.create({
+    issuer:        "https://idp.example",
+    clientId:      "rp-refresh",
+    tokenEndpoint: "https://idp.example/token",
+    http:          { client: { request: async function () { refreshSends += 1; throw new Error("sent"); } } },
+  });
   threw = false;
   try {
-    await oauth.refreshAccessToken("rt-1", { seen: async function () { return true; } });
+    await refresher.refreshAccessToken("rt-1", { seen: async function () { return true; } });
   } catch (e) { threw = /refresh-token-replay/.test(e.code); }
   check("oauth.refreshAccessToken: seen()=true refuses replay",   threw);
+  check("oauth.refreshAccessToken: a replayed token is not sent", refreshSends === 0);
 
   // PKCE downgrade defense (RFC 9700 §4.13 / RFC 7636). An OP whose
   // discovery metadata advertises code_challenge_methods_supported

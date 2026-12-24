@@ -8,6 +8,8 @@
 
 One install. One upgrade path. One place to look when something breaks — no blame to pass between forty transitive dependencies you didn't choose.
 
+[Documentation](https://blamejs.com) · [Use it from an MCP client](#use-it-from-an-mcp-client) · [CLI](#cli)
+
 [![npm version](https://img.shields.io/npm/v/@blamejs/core.svg?label=%40blamejs%2Fcore&color=d946ef)](https://www.npmjs.com/package/@blamejs/core)
 [![npm downloads](https://img.shields.io/npm/dm/@blamejs/core.svg?color=d946ef)](https://www.npmjs.com/package/@blamejs/core)
 [![CI](https://img.shields.io/github/actions/workflow/status/blamejs/blamejs/ci.yml?branch=main&label=CI)](https://github.com/blamejs/blamejs/actions/workflows/ci.yml)
@@ -53,7 +55,39 @@ var b = require("@blamejs/core");
 })();
 ```
 
-**Requirements:** Node.js 26.13.1+ (the current active LTS line). Node 26.13.1 fixes the November 2026 HTTP/2 and TLS server flaws (CVE-2026-123863 and the rest of that release) and bundles OpenSSL 3.5.9; it also carries the Brotli decoder fix (CVE-2026-111497). Node 24 is no longer supported. Two Node 26 platform changes operators integrating with blamejs should know about: the `localStorage` global (the framework's storage backend is `b.backup.diskStorage`; the legacy `b.backup.localStorage` alias was removed in v0.11.20), and the seed-only ML-KEM / ML-DSA PKCS8 export shape (key material written on Node 24 loads on Node 26 without a migration). See [SECURITY.md](SECURITY.md#node-26-compatibility) for the details.
+**Requirements:** Node.js 26.15.1+ (the current active LTS line). Node 26.15.0 is not sufficient: `JSON.parse` corrupts memory on malformed input there (CVE-2026-143945), and 26.15.1 is the first release with the fix. Node 26.15.1 also carries the December 2026 TLS, PEM and HTTP/2 fixes (CVE-2026-143942, CVE-2026-143943, CVE-2026-143948 and the rest of that release) and bundles OpenSSL 3.5.10. Node 24 is no longer supported. Two Node 26 platform changes operators integrating with blamejs should know about: the `localStorage` global (the framework's storage backend is `b.backup.diskStorage`; the legacy `b.backup.localStorage` alias was removed in v0.11.20), and the seed-only ML-KEM / ML-DSA PKCS8 export shape (key material written on Node 24 loads on Node 26 without a migration). See [SECURITY.md](SECURITY.md#node-26-compatibility) for the details.
+
+## Use it from an MCP client
+
+The package includes a read-only Model Context Protocol server for its own documentation. An AI assistant can search the docs and read the signature, options and example of any primitive in the installed version. Add it to your client's configuration:
+
+```json
+{
+  "mcpServers": {
+    "blamejs": {
+      "command": "npx",
+      "args": ["-y", "-p", "@blamejs/core", "blamejs", "mcp", "serve"]
+    }
+  }
+}
+```
+
+On Windows, start `npx` through `cmd`:
+
+```json
+{
+  "mcpServers": {
+    "blamejs": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "-p", "@blamejs/core", "blamejs", "mcp", "serve"]
+    }
+  }
+}
+```
+
+The command needs Node.js 26.15.1+ and `@blamejs/core` 0.21.10 or later. In a project that depends on `@blamejs/core`, `npx` runs the project's copy. The server opens no vault, database, network connection or project file.
+
+To serve your own tools, use `b.mcp.server.create`. To serve this documentation from your own application, pass `b.mcp.docs.catalog()` to it. A bundled application has to pass `sourceDir`, a copy of the framework's `lib/` directory.
 
 ## What ships in the box
 
@@ -74,11 +108,14 @@ The framework bundles the surface a typical Node app reaches for. Every primitiv
 - **Multi-factor + WebAuthn** — passkeys (WebAuthn), TOTP, JWT (PQ-default)
 - **JWK thumbprint** — RFC 7638 `base64url(SHA-256(canonical-JSON))` key identifier (`b.jwk.thumbprint` / `canonicalize`): EC / RSA / oct / OKP + the AKP post-quantum key type, SHA-256/384/512; the canonical key name behind DPoP `jkt`, ACME account keys, and DBSC session pins
 - **OAuth / OIDC RP** — `b.auth.oauth`
+  - Authorization-code flow with PKCE S256 (`create` / `authorizationUrl` / `exchangeCode`). An OIDC client requires a verified `id_token` in the response; set `isOidc: false` for a provider without OIDC, with or without a `provider` preset
+  - ID tokens signed with RS, PS, ES, `EdDSA`, `Ed25519` or `Ed448`, limited to the names in `acceptedAlgorithms`
+  - Separate http options for redirect URIs and provider endpoints (`allowHttpRedirectUri` / `allowHttpEndpoints`). An https issuer cannot name http endpoints in its discovery document
   - RP-Initiated / Front-Channel / Back-Channel Logout 1.0 (`parseFrontchannelLogoutRequest` + `verifyBackchannelLogoutToken` with jti-replay defense)
   - RFC 9207 AS Issuer Identifier validation on callbacks (`parseCallback` — refuses iss mismatch + OP `error=` redirect)
   - OAuth 2.0 JARM signed-response decode (`parseJarmResponse`)
   - RFC 9101 JWT-Secured Authorization Request verification — server-side request-object parse with mandatory alg allowlist + iss/client_id/aud binding + anti-nesting (`b.auth.jar.parse`)
-  - One-time-use refresh-token rotation with operator-supplied replay-defense callback (RFC 9700 §4.13 / OAuth 2.1 §6.1 — `refreshAccessToken({ seen })`)
+  - One-time-use refresh-token rotation with operator-supplied replay-defense callback (RFC 9700 §4.13 / OAuth 2.1 §6.1 — `refreshAccessToken(token, { seen })`), called once the token endpoint is known and before the token is sent, and an `idTokenSub` option that refuses a refreshed `id_token` for another subject
   - RFC 6749 §4.4 `client_credentials` grant for machine-to-machine auth, with a cached auto-renewing token manager — single-flight fetch, re-fetch before expiry, ride out a 429 on the cached token (`clientCredentials` / `clientCredentialsManager`)
 - **Federation / VC** — CIBA Core 1.0 (`b.auth.ciba`, poll/ping/push); OpenID Federation 1.0 trust chain + metadata_policy (`b.auth.openidFederation`); SAML 2.0 SP with XMLDSig signature-wrapping defense + RFC 9525 server-identity (`b.auth.saml`); OpenID4VCI 1.0 issuer (`b.auth.oid4vci`); OpenID4VP 1.0 verifier with DCQL (`b.auth.oid4vp`); SD-JWT VC with `key_attestation` extension (`b.auth.sdJwtVc`)
 - **Sessions** — `b.session`
@@ -187,11 +224,12 @@ The framework bundles the surface a typical Node app reaches for. Every primitiv
 - **File uploads** — chunked with per-chunk SHA3-512 verification + atomic finalize + tombstone cleanup, with per-actor ownership, quota and concurrency keyed on the actor's tenant alongside its id (`actorKey` overrides the resolution; `b.requestHelpers.actorIdentityKey` is the shared resolver) (`b.fileUpload`)
 ### AI / agentic
 
-- **MCP (Model Context Protocol)** — `b.mcp.serverGuard` with bearer auth + redirect_uri allowlist + dynamic-register refusal + tool/resource allowlists (CVE-2026-33032 / CVE-2025-6514 / confused-deputy class)
+- **MCP server (Model Context Protocol)**: `b.mcp.server.create` serves tools, resources, resource templates and prompts over Streamable HTTP and stdio, for MCP 2026-07-28, 2025-11-25 and 2025-06-18. It checks arguments against JSON Schema 2020-12, enforces bearer scopes, answers a foreign `Origin` with 403, scans output, and bounds message size, run time, concurrency and subscriptions
+- **MCP guard for an existing handler**: `b.mcp.serverGuard` adds bearer auth, an `Origin` check, a redirect_uri allowlist, dynamic-register refusal and tool/resource allowlists (CVE-2026-33032 / CVE-2025-6514 / confused-deputy class)
 - **MCP safety primitives**
-  - `b.mcp.toolResult.sanitize` — prompt-injection / dangerous-HTML / off-allowlist-URL detection (OWASP LLM07)
+  - `b.mcp.toolResult.sanitize` — prompt-injection / dangerous-HTML / off-allowlist-URL detection in content blocks, embedded resources, `structuredContent` and `_meta` (OWASP LLM07)
   - `b.mcp.capability.create` — least-privilege capability scopes (OWASP LLM08)
-  - `b.mcp.validateToolInput` — JSON Schema 2020-12 input enforcement
+  - `b.mcp.validateToolInput` — JSON Schema 2020-12 input enforcement through `b.jsonSchema.compile`
 - **GraphQL Federation** — `_service.sdl` trust-boundary with router-token + nonce store (`b.graphqlFederation`)
 - **Prompt-injection classification** — OWASP LLM01:2025 / NIST COSAIS RFI (`b.ai.input.classify`), with per-source trust-tier classification for retrieval-augmented context (`b.ai.input.classifyWithSources`) and escape-by-default prompt assembly that fences untrusted segments in a per-render crypto-nonce delimiter the content can't forge (`b.ai.prompt.template`)
 - **LLM output handling** — treats model output as untrusted before it reaches a browser / downstream fetcher / SQL / log: XSS neutralization with SSRF-gated markdown-image and link URLs (the EchoLeak zero-click exfiltration class, CVE-2025-32711) and SQL / command-shape flagging (`b.ai.output.sanitize`), plus PII / secret redaction (`b.ai.output.redact`); OWASP LLM05:2025 + LLM02:2025
@@ -295,6 +333,7 @@ blamejs file-type     detect <file>                               [--allowlist i
 blamejs password      check                                       --plaintext "..." [--profile pci-4.0|nist-aal2|hipaa-aal2] [--breach-check] [--email <e>] [--username <u>]
 blamejs erase         --table <t> --row-id <id> --confirm         --data-dir <path>
 blamejs retention     preview | run                               --data-dir <path> --table <t> --age-field <col> --ttl-ms <n> [--action soft-delete|delete|erase] [--soft-delete-field <col>]
+blamejs mcp           serve                                       (documentation for MCP clients on stdin and stdout; needs no data directory)
 blamejs version
 blamejs help [<command>]
 ```
@@ -314,16 +353,16 @@ All runtime dependencies are committed to the repo — no transitive npm install
 ```bash
 ./scripts/vendor-update.sh --check                  # see what's outdated
 ./scripts/vendor-update.sh --diff @noble/ciphers    # see changelog before bumping
-./scripts/vendor-update.sh @noble/ciphers 2.4.0     # bundle + commit a new version
+./scripts/vendor-update.sh @noble/ciphers 2.5.0     # bundle + commit a new version
 ```
 
 | Package | Version | Author | Purpose |
 |---|---|---|---|
-| [`@noble/ciphers`](https://github.com/paulmillr/noble-ciphers) | 2.4.0 | [Paul Miller](https://github.com/paulmillr) | XChaCha20-Poly1305 AEAD. Ships a browser (ESM) build beside the server one, built from the same install |
-| [`@noble/hashes`](https://github.com/paulmillr/noble-hashes) | 2.4.0 | [Paul Miller](https://github.com/paulmillr) | Browser (ESM) build only — SHAKE256 / SHA-3 / SHA-2 / HMAC / HKDF for the client half of a hybrid exchange. The server side reaches all of these through `node:crypto`, so there is no server bundle |
-| [`@noble/curves`](https://github.com/paulmillr/noble-curves) | 2.4.0 (bundles @noble/hashes 2.4.0) | [Paul Miller](https://github.com/paulmillr) | RFC 9497 Oblivious Pseudo-Random Function (OPRF / VOPRF / POPRF) over ristretto255 / P-256 / P-384 / P-521, behind `b.crypto.oprf` |
-| [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum) | 0.7.1 (bundles @noble/hashes, @noble/curves, @noble/ciphers 2.4.0) | [Paul Miller](https://github.com/paulmillr) | Pure-JS FIPS 203 ML-KEM (`ml_kem_512` / `ml_kem_768` / `ml_kem_1024`), FIPS 204 ML-DSA (`ml_dsa_44/65/87`), FIPS 205 SLH-DSA (`slh_dsa_*`). First-class on both server-side and client-side via `b.pqcSoftware` — security-first defaults pin to the highest cat-5 levels (ML-KEM-1024, ML-DSA-87, SLH-DSA-SHAKE-256f); interoperable with Node's built-in WebCrypto ML-KEM that `b.crypto.encrypt` / `b.middleware.apiEncrypt` use. A browser (ESM) build ships beside it carrying the KEM suites only — a client half encapsulates and does not sign |
-| [`@blamejs/pki`](https://github.com/blamejs/pki) | 0.9.13 | [blamejs](https://github.com/blamejs) | Zero-dependency pure-JS X.509 / CRL / PKCS#12 / CSR / CMS toolkit backing `b.mtlsCa` — ML-DSA-87 (FIPS 204) post-quantum + ECDSA-P384 cert signing, PBMAC1 PKCS#12 packaging, chain validation (no openssl CLI) — and the WebAuthn attestation / assertion verification behind `b.auth.passkey` |
+| [`@noble/ciphers`](https://github.com/paulmillr/noble-ciphers) | 2.5.0 | [Paul Miller](https://github.com/paulmillr) | XChaCha20-Poly1305 AEAD. Ships a browser (ESM) build beside the server one, built from the same install |
+| [`@noble/hashes`](https://github.com/paulmillr/noble-hashes) | 2.5.1 | [Paul Miller](https://github.com/paulmillr) | Browser (ESM) build only — SHAKE256 / SHA-3 / SHA-2 / HMAC / HKDF for the client half of a hybrid exchange. The server side reaches all of these through `node:crypto`, so there is no server bundle |
+| [`@noble/curves`](https://github.com/paulmillr/noble-curves) | 2.5.2 (bundles @noble/hashes 2.5.1) | [Paul Miller](https://github.com/paulmillr) | RFC 9497 Oblivious Pseudo-Random Function (OPRF / VOPRF / POPRF) over ristretto255 / P-256 / P-384 / P-521, behind `b.crypto.oprf` |
+| [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum) | 0.8.1 (bundles @noble/hashes 2.5.1, @noble/curves 2.5.2, @noble/ciphers 2.4.0) | [Paul Miller](https://github.com/paulmillr) | Pure-JS FIPS 203 ML-KEM (`ml_kem_512` / `ml_kem_768` / `ml_kem_1024`), FIPS 204 ML-DSA (`ml_dsa_44/65/87`), FIPS 205 SLH-DSA (`slh_dsa_*`). First-class on both server-side and client-side via `b.pqcSoftware` — security-first defaults pin to the highest cat-5 levels (ML-KEM-1024, ML-DSA-87, SLH-DSA-SHAKE-256f); interoperable with Node's built-in WebCrypto ML-KEM that `b.crypto.encrypt` / `b.middleware.apiEncrypt` use. A browser (ESM) build ships beside it carrying the KEM suites only — a client half encapsulates and does not sign |
+| [`@blamejs/pki`](https://github.com/blamejs/pki) | 0.9.14 | [blamejs](https://github.com/blamejs) | Zero-dependency pure-JS X.509 / CRL / PKCS#12 / CSR / CMS toolkit backing `b.mtlsCa` — ML-DSA-87 (FIPS 204) post-quantum + ECDSA-P384 cert signing, PBMAC1 PKCS#12 packaging, chain validation (no openssl CLI) — and the WebAuthn attestation / assertion verification behind `b.auth.passkey` |
 | [`SecLists` 10k-most-common.txt](https://github.com/danielmiessler/SecLists/blob/master/Passwords/Common-Credentials/10k-most-common.txt) | master snapshot | [Daniel Miessler / SecLists contributors](https://github.com/danielmiessler/SecLists) (CC-BY-3.0) | Top-10000 common-password dictionary read by `b.auth.password.policy()` for the NIST 800-63B §5.1.1.2 "previously breached" check |
 | [`prismjs`](https://prismjs.com/) | 1.30.0 | [Lea Verou + contributors](https://github.com/PrismJS/prism) | Syntax highlighting in the example wiki's code blocks (browser-side) |
 

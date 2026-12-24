@@ -25,6 +25,7 @@
 #   WIKI_WEBHOOK_SECRET=<hmac secret>
 #
 #   # optional — defaults shown
+#   WIKI_SITE_URL=https://blamejs.com               # public URL; set it for any other domain
 #   WIKI_ADMIN_EMAIL=admin@blamejs.com
 #   WIKI_PORT=3008
 #   LOG_LEVEL=info
@@ -45,7 +46,7 @@ services:
     # Pull the published image instead of building from source. Pin to
     # a specific version in production so a forgotten `docker compose
     # pull` doesn't quietly upgrade.
-    image: ghcr.io/blamejs/blamejs-wiki:0.11.45
+    image: ghcr.io/blamejs/blamejs-wiki:0.21.10
     build: !reset null
     container_name: blamejs-wiki
     # Don't expose 3008 on the host — only Caddy talks to it on the
@@ -99,8 +100,9 @@ services:
       # trusted-proxy peer, so the default is the private ranges (Caddy's
       # internal address) — the wiki container receives traffic only from
       # Caddy, so a forged X-Forwarded-For / -Proto from a non-internal
-      # peer is rejected. Drives the /admin CIDR fence and the cookie
-      # Secure flag. Narrow this to Caddy's exact CIDR for a tighter gate.
+      # peer is rejected. Drives the /admin CIDR fence, the per-client rate
+      # limits and the cookie Secure flag. Narrow this to Caddy's exact
+      # CIDR for a tighter gate.
       WIKI_ADMIN_TRUSTED_PROXIES: ${WIKI_ADMIN_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       # In-process CIDR fence on /admin paths. The production overlay
       # leaves this empty by default — the operator sets the corporate
@@ -133,13 +135,14 @@ services:
       # "encrypted" (the framework refuses to boot otherwise). /dev/shm
       # is a tmpfs on every Linux distro the GHCR image runs on.
       BLAMEJS_TMPDIR:            ${BLAMEJS_TMPDIR:-/dev/shm}
-      # Bind address — Caddy is in the same network namespace, so
-      # binding to localhost-only is safe and reduces external attack
-      # surface.
-      WIKI_BIND:                 ${WIKI_BIND:-127.0.0.1}
-      # Fully-qualified site URL — required behind the Caddy TLS
-      # terminator so canonical headers + OAuth callbacks emit the
-      # public host.
+      # Bind address inside the wiki container. Caddy connects from its own
+      # container, so a loopback address here makes every request fail with
+      # 502 while the health check passes.
+      WIKI_BIND:                 ${WIKI_BIND:-0.0.0.0}
+      # Public URL of the site. Set it when the domain is not blamejs.com.
+      # The wiki writes it into canonical links, Open Graph tags,
+      # sitemap.xml and robots.txt, and /api/mcp answers 403 to a browser
+      # request from any other origin.
       WIKI_SITE_URL:             ${WIKI_SITE_URL:-https://blamejs.com}
       # ---- Framework (vault, audit, deprecation reporting) ----
       # BLAMEJS_VAULT_PASSPHRASE — when set, the wiki auto-flips

@@ -3597,6 +3597,13 @@ async function testPinnedClient() {
   check("pinnedClient: a name under the loopback TLD is refused too", subErr !== null);
   check("pinnedClient: neither loopback name reached the client", ssrfSeen.length === 0);
 
+  // A client that ignores allowedProtocols would send to an http URL the
+  // request does not allow.
+  var protoErr = null;
+  try { await guarded.request({ url: "http://api.partner.com/x", allowedProtocols: ["https:"] }); } catch (e) { protoErr = e; }
+  check("pinnedClient: a protocol outside allowedProtocols is refused before the client is called",
+    protoErr !== null && protoErr.code === "safe-url/protocol-disallowed" && ssrfSeen.length === 0, protoErr && protoErr.code);
+
   // allowInternal is the caller's deliberate waiver, in either documented
   // form — `true`, or the CIDR array ssrfGuard itself honours. Reading only
   // the boolean would drop a documented option the moment a client is supplied.

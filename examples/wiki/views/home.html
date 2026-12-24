@@ -22,6 +22,7 @@
     <li>Sealed storage</li>
     <li>Audit chain</li>
     <li>Server-rendered</li>
+    <li>MCP server built in</li>
   </ul>
 </section>
 
@@ -46,7 +47,24 @@ await app.listen({ port: 3000 });</code></pre>
 
 <aside class="callout">
   <p class="callout-title">Note</p>
-  <p>blamejs targets Node.js Active LTS (24+). It uses <code>node:sqlite</code>, <code>Intl.PluralRules</code>, modern <code>crypto</code> primitives, and other recent built-ins. There is no transpilation step.</p>
+  <p>blamejs targets Node.js Active LTS (26.15.1+). It uses <code>node:sqlite</code>, <code>Intl.PluralRules</code>, modern <code>crypto</code> primitives, and other recent built-ins. There is no transpilation step.</p>
+</aside>
+
+<h2 id="mcp">Use these docs from an MCP client <a class="anchor" href="#mcp">#</a></h2>
+<p>The package includes a read-only Model Context Protocol server for its own documentation. An AI assistant can search it and read the exact signature and options of a primitive in the version you have installed. Add this to your client's configuration:</p>
+
+<pre><code class="language-json">{
+  "mcpServers": {
+    "blamejs": {
+      "command": "npx",
+      "args": ["-y", "-p", "@blamejs/core", "blamejs", "mcp", "serve"]
+    }
+  }
+}</code></pre>
+
+<aside class="callout callout-tip">
+  <p class="callout-title">MCP</p>
+  <p>Clients that support remote servers can use <code>https://blamejs.com/api/mcp</code> without installing anything. The <a href="/concepts-mcp">Model Context Protocol</a> page has the Windows configuration and shows how to add an MCP endpoint to your own application.</p>
 </aside>
 
 <h2 id="concern-groups">Concern groups <a class="anchor" href="#concern-groups">#</a></h2>

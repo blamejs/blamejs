@@ -156,7 +156,7 @@ async function run() {
      "--data-dir",   liveDataDir,
      "--bundle",     fx.bundleDir,
      "--passphrase", "the-fixture-passphrase"], ctx4);
-  check("apply: returns 0",                      c4 === 0);
+  check("apply: returns 0",                      c4 === 0, ctx4.out() + ctx4.err());
   check("apply: restored file landed",           fs.existsSync(path.join(liveDataDir, "hello.txt")));
   check("apply: restored bytes round-trip",
         fs.readFileSync(path.join(liveDataDir, "hello.txt"), "utf8") === "world\n");

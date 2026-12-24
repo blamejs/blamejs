@@ -369,6 +369,11 @@ async function testOfferBadTxCode() {
     function () { return issuer.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"], txCode: "1234" }); });
   await _expectThrow("offer: txCode without string value rejected", "auth-oid4vci/bad-tx-code",
     function () { return issuer.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"], txCode: { length: 4 } }); });
+  var falsy = ["", 0, false, { value: "" }];
+  for (var i = 0; i < falsy.length; i += 1) {
+    await _expectThrow("offer: txCode " + JSON.stringify(falsy[i]) + " rejected", "auth-oid4vci/bad-tx-code",
+      function () { return issuer.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"], txCode: falsy[i] }); });
+  }
 }
 
 async function testOfferTxCodeDefaults() {
@@ -451,7 +456,154 @@ async function testExchangeAlreadyRedeemedRace() {
     function () { return issuer.exchangePreAuthorizedCode({ preAuthCode: offer.preAuthCode }); });
 }
 
+async function testExchangeStoreFailureKeepsCode() {
+  // A store outage does not use up a code the wallet never got a token for.
+  var names = ["accessTokenStore", "cNonceStore"];
+  for (var i = 0; i < names.length; i += 1) {
+    var store = _nullMissStore();
+    var overrides = {};
+    overrides[names[i]] = store;
+    var issuer = _create(overrides);
+    var offer = await issuer.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"] });
+    var set = store.set;
+    store.set = function () { return Promise.reject(new Error("store outage")); };
+    var err = await _expectThrow("exchange: a " + names[i] + " write failure reaches the caller", null,
+      function () { return issuer.exchangePreAuthorizedCode({ preAuthCode: offer.preAuthCode }); });
+    check("exchange: the " + names[i] + " error is unchanged", err && err.message === "store outage", err && err.message);
+    store.set = set;
+    var tokens = null;
+    var retry = null;
+    try { tokens = await issuer.exchangePreAuthorizedCode({ preAuthCode: offer.preAuthCode }); } catch (e) { retry = e; }
+    check("exchange: the code is still valid after a " + names[i] + " write failure",
+      tokens && typeof tokens.access_token === "string", retry && retry.code);
+    await _expectThrow("exchange: the code is single-use after the retry", "auth-oid4vci/invalid-pre-auth-code",
+      function () { return issuer.exchangePreAuthorizedCode({ preAuthCode: offer.preAuthCode }); });
+  }
+}
+
+async function testExchangeLostClaimRemovesTokens() {
+  // A redemption that loses the claim leaves no access token or c_nonce behind.
+  var at = _nullMissStore();
+  var nonces = _nullMissStore();
+  var codes = _nullMissStore();
+  var written = [];
+  function track(store) {
+    var set = store.set;
+    store.set = async function (k, v) { written.push([store, k]); return set(k, v); };
+  }
+  track(at);
+  track(nonces);
+  var issuer = _create({ accessTokenStore: at, cNonceStore: nonces, codeStore: codes });
+  var claims = [
+    ["is lost", function () { return Promise.resolve(false); }, "auth-oid4vci/invalid-pre-auth-code"],
+    ["throws",  function () { return Promise.reject(new Error("code store outage")); }, null],
+  ];
+  for (var i = 0; i < claims.length; i += 1) {
+    written.length = 0;
+    var offer = await issuer.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"] });
+    codes.del = claims[i][1];
+    await _expectThrow("exchange: a claim that " + claims[i][0] + " is refused", claims[i][2],
+      function () { return issuer.exchangePreAuthorizedCode({ preAuthCode: offer.preAuthCode }); });
+    var left = 0;
+    for (var j = 0; j < written.length; j += 1) {
+      if ((await written[j][0].get(written[j][1])) !== null) left += 1;
+    }
+    check("exchange: a claim that " + claims[i][0] + " leaves no usable access token or c_nonce", left === 0, left);
+  }
+
+  var racing = _create({});
+  var shared = await racing.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"] });
+  var results = await Promise.allSettled([1, 2, 3, 4].map(function () {
+    return racing.exchangePreAuthorizedCode({ preAuthCode: shared.preAuthCode });
+  }));
+  var won = results.filter(function (r) { return r.status === "fulfilled"; }).length;
+  check("exchange: concurrent redemptions of one code yield one access token", won === 1, won);
+
+  // A redemption that loses writes nothing, so in a store with room for one
+  // entry the winner's token is still there.
+  var oneToken = b.cache.create({ namespace: _ns("oid4vci.one"), ttlMs: 60000, maxEntries: 1 });
+  var bounded = _create({ accessTokenStore: oneToken });
+  var contested = await bounded.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"] });
+  var outcomes = await Promise.allSettled([1, 2, 3, 4].map(function () {
+    return bounded.exchangePreAuthorizedCode({ preAuthCode: contested.preAuthCode });
+  }));
+  var winners = outcomes.filter(function (r) { return r.status === "fulfilled"; });
+  check("exchange: a bounded store still yields one access token", winners.length === 1, winners.length);
+  check("exchange: the winning access token is usable afterwards",
+    !!(await oneToken.get(winners[0].value.access_token)));
+}
+
+async function testExchangeRestoresRemainingLifetime() {
+  // A code put back after a storage failure keeps the lifetime it had left.
+  var codes = _nullMissStore();
+  var at = _nullMissStore();
+  var restored = [];
+  var issuer = _create({ codeStore: codes, accessTokenStore: at, preAuthCodeTtlMs: 60000 });
+  var offer = await issuer.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"] });
+  (await codes.get(offer.preAuthCode)).issuedAt -= 45000;
+  var set = codes.set;
+  codes.set = async function (k, v, o) { restored.push(o); return set(k, v); };
+  at.set = function () { return Promise.reject(new Error("store outage")); };
+  await _expectThrow("exchange: the storage failure reaches the caller", null,
+    function () { return issuer.exchangePreAuthorizedCode({ preAuthCode: offer.preAuthCode }); });
+  check("exchange: the code is put back for the rest of its lifetime",
+    restored.length === 1 && restored[0].ttlMs > 0 && restored[0].ttlMs <= 15000, JSON.stringify(restored));
+  (await codes.get(offer.preAuthCode)).issuedAt -= 45000;
+  await _expectThrow("exchange: a storage failure on an expired code reaches the caller", null,
+    function () { return issuer.exchangePreAuthorizedCode({ preAuthCode: offer.preAuthCode }); });
+  check("exchange: a code past its lifetime is not put back", restored.length === 1, restored.length);
+
+  // preAuthCodeTtlMs sets the lifetime in a caller's store too. Without it that
+  // store decides, and the issuer cannot tell how much of the lifetime is left.
+  async function lifetimes(extra) {
+    var store = b.cache.create({ namespace: _ns("oid4vci.life"), ttlMs: 60000 });
+    var writes = [];
+    var write = store.set;
+    store.set = function (k, v, o) { writes.push(o && o.ttlMs); return write(k, v, o); };
+    var made = _create(Object.assign({ codeStore: store, accessTokenStore: at }, extra));
+    var minted = await made.createCredentialOffer({ subject: "u", credentialIds: ["id-card-1"] });
+    await _expectThrow("exchange: the storage failure reaches the caller", null,
+      function () { return made.exchangePreAuthorizedCode({ preAuthCode: minted.preAuthCode }); });
+    return { writes: writes, left: await store.get(minted.preAuthCode) };
+  }
+  var own = await lifetimes({});
+  check("exchange: a code whose lifetime the caller's store decides is not put back",
+    own.writes.length === 1 && own.writes[0] === undefined && own.left === undefined, JSON.stringify(own));
+  var given = await lifetimes({ preAuthCodeTtlMs: 20000 });
+  check("exchange: preAuthCodeTtlMs is the lifetime in the caller's store, before and after a failure",
+    given.writes.length === 2 && given.writes[0] === 20000 && given.writes[1] <= 20000 && !!given.left, JSON.stringify(given));
+}
+
 // ---- issueCredential(): non-proof defensive branches ----
+
+async function testIssueNonceStoreFailure() {
+  // The single-use access token is already claimed and the credential minted
+  // when the c_nonce is rotated, so a store outage there must not lose both.
+  var nonces = _nullMissStore();
+  var s = await _issued({ cNonceStore: nonces });
+  nonces.set = function () { return Promise.reject(new Error("nonce store outage")); };
+  nonces.del = function () { return Promise.reject(new Error("nonce store outage")); };
+  var issued = null;
+  var err = null;
+  try { issued = await _issue(s, _makeProof({ nonce: s.cNonce }).jwt); } catch (e) { err = e; }
+  check("issue: a single-use token still returns its credential when the c_nonce store fails",
+    issued && issued.format === "vc+sd-jwt", err && err.message);
+  await _expectThrow("issue: the single-use token is used up", "auth-oid4vci/invalid-access-token",
+    function () { return _issue(s, _makeProof({ nonce: s.cNonce }).jwt); });
+
+  // A reusable token keeps its old c_nonce when the rotation fails, so the
+  // failure is reported and the wallet can repeat the request.
+  var reusable = _nullMissStore();
+  var m = await _issued({ accessTokenSingleUse: false, cNonceStore: reusable });
+  var set = reusable.set;
+  reusable.set = function () { return Promise.reject(new Error("nonce store outage")); };
+  err = await _expectThrow("issue: a reusable token reports a failed c_nonce rotation", null,
+    function () { return _issue(m, _makeProof({ nonce: m.cNonce }).jwt); });
+  check("issue: the c_nonce store error is unchanged", err && err.message === "nonce store outage", err && err.message);
+  reusable.set = set;
+  var again = await _issue(m, _makeProof({ nonce: m.cNonce }).jwt);
+  check("issue: the reusable token works once the store recovers", again.format === "vc+sd-jwt");
+}
 
 async function testIssueMissingAccessToken() {
   var issuer = _create();
@@ -831,6 +983,36 @@ async function testProofAlgKtyMismatchInline() {
     function () { return _issue(s, proof); });
 }
 
+// The holder key is bound to the proof's alg whichever header member or
+// resolver supplied it, and a mismatch is a coded refusal.
+async function testProofEdwardsKeysAreBoundToTheAlg() {
+  var x = nodeCrypto.generateKeyPairSync("x25519").publicKey;
+  var s = await _issued();
+  await _expectThrow("proof: an inline X25519 jwk under EdDSA is refused", "auth-jwt-external/alg-crv-mismatch",
+    function () { return _issue(s, _craftProof({ alg: "EdDSA", jwk: _jwk(x) }, { nonce: s.cNonce })); });
+  var s2 = await _issued({ resolveKid: function () { return x; } });
+  await _expectThrow("proof: a resolved X25519 KeyObject under EdDSA is refused", "auth-jwt-external/alg-crv-mismatch",
+    function () { return _issue(s2, _craftProof({ alg: "EdDSA", kid: "h" }, { nonce: s2.cNonce })); });
+
+  function proof(alg, pair, nonce) {
+    var header = { typ: "openid4vci-proof+jwt", alg: alg, jwk: _jwk(pair.publicKey) };
+    var payload = { aud: ISSUER_URL, nonce: nonce, iat: Math.floor(Date.now() / 1000) };
+    var si = _b64uJson(header) + "." + _b64uJson(payload);
+    return si + "." + nodeCrypto.sign(null, Buffer.from(si, "ascii"), pair.privateKey).toString("base64url");
+  }
+  var pairs = { Ed25519: nodeCrypto.generateKeyPairSync("ed25519"), Ed448: nodeCrypto.generateKeyPairSync("ed448") };
+  var names = Object.keys(pairs);
+  for (var i = 0; i < names.length; i += 1) {
+    var ok = await _issued({ proofAlgorithms: [names[i]] });
+    var cred = null;
+    try { cred = await _issue(ok, proof(names[i], pairs[names[i]], ok.cNonce)); } catch (_e) { cred = null; }
+    check("proof: alg " + names[i] + " verifies and issues", cred !== null && cred.format === "vc+sd-jwt");
+    var bad = await _issued({ proofAlgorithms: [names[i]] });
+    await _expectThrow("proof: alg " + names[i] + " refuses an " + names[1 - i] + " key", "auth-jwt-external/alg-crv-mismatch",
+      async function () { return _issue(bad, proof(names[i], pairs[names[1 - i]], bad.cNonce)); });
+  }
+}
+
 async function testProofAlgAllowedButUnhashable() {
   // ML-DSA-65 passes the issuer allowlist and the alg/kty cross-check (AKP
   // key) and imports, but has no entry in the JWS hash map → refused.
@@ -934,6 +1116,16 @@ async function testX5cCertBoundPaths() {
       function () { return _issue(s3, _x5cProof(s3.cNonce)); });
     check("proof: validateX5c AuthError not re-wrapped as x5c-rejected",
           err3 && err3.code === "auth-oid4vci/custom-x5c-policy");
+
+    // (4) The certificate's key is bound to the proof's alg: a P-384 leaf does
+    // not verify a proof that declares ES256 or EdDSA.
+    var others = [["ES256", "auth-jwt-external/alg-crv-mismatch"], ["EdDSA", "auth-jwt-external/alg-kty-mismatch"]];
+    for (var i = 0; i < others.length; i += 1) {
+      var s4 = await _issued();
+      var crossed = _craftProof({ alg: others[i][0], x5c: [x5cEntry] }, { nonce: s4.cNonce });
+      await _expectThrow("proof: an x5c P-384 leaf under " + others[i][0] + " is refused", others[i][1],
+        function () { return _issue(s4, crossed); });
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -967,7 +1159,11 @@ async function run() {
   await testExchangeTxCodeRequired();
   await testExchangeTxCodeMismatch();
   await testExchangeAlreadyRedeemedRace();
+  await testExchangeStoreFailureKeepsCode();
+  await testExchangeLostClaimRemovesTokens();
+  await testExchangeRestoresRemainingLifetime();
 
+  await testIssueNonceStoreFailure();
   await testIssueMissingAccessToken();
   await testIssueInvalidAccessToken();
   await testIssueWrongCredentialIdentifier();
@@ -1009,6 +1205,7 @@ async function run() {
   await testX5cNotDerCert();
 
   await testProofAlgKtyMismatchInline();
+  await testProofEdwardsKeysAreBoundToTheAlg();
   await testProofAlgAllowedButUnhashable();
   await testProofBadSignature();
   await testProofEdDSAHappy();

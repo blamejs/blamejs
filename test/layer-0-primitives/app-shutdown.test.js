@@ -159,6 +159,12 @@ async function testAppShutdownInFlightTracking() {
   res2.end();
   await new Promise(function (r) { setImmediate(r); });
   check("inFlight: decremented after res.end",  o.inFlight() === 0);
+  var open = _bodyRes();
+  mw(_mockReq(), open, function () {});
+  res2.end();
+  check("inFlight: a second end() on one response does not release another request", o.inFlight() === 1, o.inFlight());
+  open.end();
+  check("inFlight: zero once every response has ended", o.inFlight() === 0, o.inFlight());
   o._resetForTest();
 }
 

@@ -10226,7 +10226,7 @@ async function testNoDuplicateCodeBlocks() {
         "lib/auth/oauth.js:_verifyAttestationJws",
         "lib/auth/oauth.js:verifyBackchannelLogoutToken",
         "lib/auth/oauth.js:verifyClientAttestation",
-        "lib/auth/oauth.js:verifyIdToken",
+        "lib/auth/oauth.js:_verifyProviderJwt",
         "lib/auth/oid4vci.js:_verifyProofJwt",
         "lib/auth/saml.js:_verifyEmbeddedXmlDsig",
         "lib/auth/saml.js:parseLogoutRequest",
@@ -10576,6 +10576,7 @@ async function testNoDuplicateCodeBlocks() {
         "lib/http-client.js:_validateDownloadOpts",
         "lib/mail-arc-sign.js:sign",
         "lib/mail-server-tls.js:context",
+        "lib/mcp-server.js:_httpAuth",
         "lib/middleware/dpop.js:create",
         "lib/middleware/protected-resource-metadata.js:create",
         "lib/tcpa-10dlc.js:recordConsent",
@@ -11375,7 +11376,13 @@ async function testNoDuplicateCodeBlocks() {
     { mode: "family-subset", files: ["lib/json-path.js:_Parser", "lib/parsers/safe-ini.js:_unquote", "lib/template.js:_tokenizeExpr"] },                                 // fp:d5d4e349a51d
     { mode: "family-subset", files: ["lib/auth/oauth.js:_validateAuthorizationDetailsArray", "lib/auth/step-up.js:parseAuthorizationDetails", "lib/middleware/speculation-rules.js:_validateRules"] }, // fp:cb9b5f041e5a
     { mode: "family-subset", files: ["lib/cloud-events.js:parse", "lib/guard-mail-query.js:validateActor", "lib/mail-arf.js:parse"] },                                   // fp:838d24eb77d0
-    { mode: "family-subset", files: ["lib/dsa.js:statementOfReasons", "lib/observability-tracer.js:create", "lib/redact.js:installOutboundDlp"] },                      // fp:8dee337bcf0c
+    // Object literals that map each name to a member of the same name. The
+    // names differ, and no code is shared.
+    { mode: "family-subset", files: ["lib/auth/ciba.js:create", "lib/guard-all.js:_resolveActiveGuards", "lib/middleware/index.js:<top>", "lib/websocket-channels.js:create"] },
+    // Consecutive validateOpts.optional* calls, each naming its own options and
+    // error class.
+    { mode: "family-subset", files: ["lib/auth/oauth.js:create", "lib/dsa.js:statementOfReasons", "lib/observability-tracer.js:create", "lib/redact.js:installOutboundDlp"] },                     // fp:8dee337bcf0c
+    { mode: "family-subset", files: ["lib/mcp-server.js:create", "lib/mcp-tool-registry.js:verifyCall", "lib/redact.js:installOutboundDlp"] },                           // fp:ac05aab55ef6
     { mode: "family-subset", files: ["lib/break-glass.js:_validatePolicySet", "lib/external-db.js:assertRoleHardening", "lib/mail-deploy.js:mtaStsPublish"] },           // fp:ca61e9ab6b11
     { mode: "family-subset", files: ["lib/guard-idempotency-key.js:validate", "lib/guard-mail-sieve.js:_checkName", "lib/guard-tenant-id.js:validate"] },                // fp:08be5fe28966
     { mode: "family-subset", files: ["lib/ai-dp.js:mechanism", "lib/config.js:loadDbBacked", "lib/guard-snapshot-envelope.js:validate"] },                              // fp:154c379ea24b
@@ -11642,7 +11649,7 @@ async function testNoDuplicateCodeBlocks() {
         "lib/auth/jwt-external.js:_signCompactJws",
         "lib/auth/jwt-external.js:verifyExternal",
         "lib/auth/oauth.js:_verifyAttestationJws",
-        "lib/auth/oauth.js:verifyIdToken",
+        "lib/auth/oauth.js:_verifyProviderJwt",
         "lib/auth/oid4vci.js:_verifyProofJwt",
         "lib/auth/openid-federation.js:parseEntityStatement",
         "lib/auth/saml.js:_verifyEmbeddedXmlDsig",
@@ -11693,7 +11700,7 @@ async function testNoDuplicateCodeBlocks() {
       files: [
         "lib/auth/fido-mds3.js:_verifyJws",
         "lib/auth/jwt-external.js:verifyExternal",
-        "lib/auth/oauth.js:verifyIdToken",
+        "lib/auth/oauth.js:_verifyProviderJwt",
         "lib/auth/oid4vci.js:_verifyProofJwt",
         "lib/auth/saml.js:_verifyEmbeddedXmlDsig",
         "lib/auth/saml.js:parseLogoutRequest",
@@ -11833,13 +11840,13 @@ async function testNoDuplicateCodeBlocks() {
       // sink only — see project_knownclusters_rebuild_emitaudit). The 60-tok shingle
       // starts at the preceding fn's close + spans this wrapper, so _siteSetOf
       // attributes it to the preceding helper (pgp._padTo32 / smime.checkCert /
-      // mail-deploy._collectAndProcess — first-occurrence per file). Shape-only:
+      // mail-deploy._processReport — first-occurrence per file). Shape-only:
       // operator-sink audit wrapper, intentionally per-caller.
       mode:  "family-subset",
       files: [
         "lib/mail-crypto-pgp.js:_padTo32",
         "lib/mail-crypto-smime.js:checkCert",
-        "lib/mail-deploy.js:_collectAndProcess",
+        "lib/mail-deploy.js:_processReport",
       ],
     },
     {
@@ -11865,9 +11872,7 @@ async function testNoDuplicateCodeBlocks() {
         "lib/auth/dpop.js:verify",
         "lib/auth/fido-mds3.js:_verifyJws",
         "lib/auth/jwt-external.js:_signCompactJws",
-        "lib/auth/jwt-external.js:verifyExternal",
-        "lib/auth/oauth.js:_verifyAttestationJws",
-        "lib/auth/oauth.js:verifyIdToken",
+        "lib/auth/jwt-external.js:_verifyJwsSignature",
         "lib/mail-auth.js:inboundVerify",
       ],
     },
@@ -14694,35 +14699,88 @@ function testNodeFloorDeclarationsAgree() {
     }
   });
 
-  // The requirement line a person reads before installing a runtime.
-  [["CONTRIBUTING.md", "**Requirements:**"],
-   ["SECURITY.md", "engines.node` floor is"],
-   ["ROADMAP.md", "currently `>="],
-   ["examples/wiki/README.md", "the engine pin in"]]
-    .forEach(function (row) {
-      var text;
-      try { text = fs.readFileSync(path.join(root, row[0]), "utf8"); }
-      catch (_e4) { return; }
-      var lines = text.split(/\r?\n/);
-      for (var i = 0; i < lines.length; i += 1) {
-        if (lines[i].indexOf(row[1]) === -1) continue;
-        // Read every component the line states. Truncating to major.minor let
-        // `Node.js 24.21+` stand against a 24.21.1 floor, which it does not
-        // satisfy: that wording admits 24.21.0.
-        var stated = (lines[i].match(/Node\.js\s+(\d+(?:\.\d+){0,2})/) ||
-                      lines[i].match(/>=(\d+(?:\.\d+){0,2})/) || [])[1];
-        if (stated && _cmpVersion(stated, floor) < 0) {
-          bad.push({
-            file:    row[0],
-            line:    i + 1,
-            content: "states Node " + stated + " but engines.node requires " + engines,
-          });
-        }
-        break;
-      }
-    });
+  // Every line that tells a person which runtime to install.
+  NODE_FLOOR_STATEMENTS.forEach(function (row) {
+    var text;
+    try { text = fs.readFileSync(path.join(root, row.file), "utf8"); }
+    catch (_e4) {
+      bad.push({ file: row.file, line: 1, content: "unreadable, so its Node floor cannot be checked" });
+      return;
+    }
+    bad = bad.concat(_nodeFloorStatementFindings(row, text, floor));
+  });
+
+  // The reader is held to one stale and one current line per statement, so a
+  // pattern that stops reading its file cannot pass as a clean result.
+  NODE_FLOOR_STATEMENTS.forEach(function (row) {
+    if (_nodeFloorStatementFindings(row, row.stale, "26.15.1").length === 0) {
+      bad.push({ file: row.file, line: 1, content: "the floor reader does not report the stale line " +
+        JSON.stringify(row.stale) });
+    }
+    if (_nodeFloorStatementFindings(row, row.current, "26.15.1").length !== 0) {
+      bad.push({ file: row.file, line: 1, content: "the floor reader reports the current line " +
+        JSON.stringify(row.current) });
+    }
+  });
 
   _report("every declared Node floor matches engines.node", bad);
+}
+
+// The prose that states the Node floor. `marker` finds the line, `stated`
+// captures the version on it, and every line holding the marker is read.
+var NODE_FLOOR_STATEMENTS = [
+  { file: "README.md", marker: "**Requirements:**", stated: /Node\.js\s+(\d+(?:\.\d+){0,2})/,
+    stale:   "**Requirements:** Node.js 26.15+ (the current active LTS line).",
+    current: "**Requirements:** Node.js 26.15.1+ (the current active LTS line)." },
+  { file: "CONTRIBUTING.md", marker: "**Requirements:**", stated: /Node\.js\s+(\d+(?:\.\d+){0,2})/,
+    stale:   "**Requirements:** Node.js 26.13.1+, matching `engines.node`",
+    current: "**Requirements:** Node.js 26.15.1+, matching `engines.node`" },
+  { file: "SECURITY.md", marker: "engines.node` floor is", stated: />=(\d+(?:\.\d+){0,2})/,
+    stale:   "The `engines.node` floor is `>=26.13.1`.",
+    current: "The `engines.node` floor is `>=26.15.1`." },
+  { file: "ROADMAP.md", marker: "currently `>=", stated: />=(\d+(?:\.\d+){0,2})/,
+    stale:   "  (currently `>=26.13.1`), adopting",
+    current: "  (currently `>=26.15.1`), adopting" },
+  { file: "examples/wiki/README.md", marker: "the engine pin in", stated: />=(\d+(?:\.\d+){0,2})/,
+    stale:   "(the engine pin in `package.json` requires `>=26.13.1`)",
+    current: "(the engine pin in `package.json` requires `>=26.15.1`)" },
+  { file: "LTS-CALENDAR.md", marker: "| `v0.x` (pre-1.0) |",
+    stated:  /^\|(?:[^|]*\|){3}\s*(\d+(?:\.\d+){0,2})\s*\|/,
+    stale:   "| `v0.x` (pre-1.0) | 2026-04-25  | until v1.0 ships            | 24            | ML-KEM-1024 + P-384  |",
+    current: "| `v0.x` (pre-1.0) | 2026-04-25  | until v1.0 ships            | 26.15.1       | ML-KEM-1024 + P-384  |" },
+  { file: "lib/wiki-concepts.js", marker: "targets Node Active LTS", stated: /Active LTS \((\d+(?:\.\d+){0,2})\+\)/,
+    stale:   " *   The framework targets Node Active LTS (24+). No transpilation",
+    current: " *   The framework targets Node Active LTS (26.15.1+). No transpilation" },
+  { file: "lib/wiki-concepts.js", marker: "No Babel, no TypeScript build", stated: /Node (\d+(?:\.\d+){0,2})\+/,
+    stale:   " *   Node 26.13.1+. No Babel, no TypeScript build, no transpilation step.",
+    current: " *   Node 26.15.1+. No Babel, no TypeScript build, no transpilation step." },
+  { file: "examples/wiki/views/home.html", marker: "blamejs targets Node.js Active LTS",
+    stated:  /Active LTS \((\d+(?:\.\d+){0,2})\+\)/,
+    stale:   "  <p>blamejs targets Node.js Active LTS (24+). It uses <code>node:sqlite</code>",
+    current: "  <p>blamejs targets Node.js Active LTS (26.15.1+). It uses <code>node:sqlite</code>" },
+];
+
+function _nodeFloorStatementFindings(row, text, floor) {
+  var out = [];
+  var seen = 0;
+  text.split(/\r?\n/).forEach(function (line, i) {
+    if (line.indexOf(row.marker) === -1) return;
+    seen += 1;
+    // Every component counts. `Node.js 24.21+` admits 24.21.0, which a 24.21.1
+    // floor refuses.
+    var stated = (line.match(row.stated) || [])[1];
+    if (!stated) {
+      out.push({ file: row.file, line: i + 1, content: "states no Node version where one is expected" });
+    } else if (_cmpVersion(stated, floor) !== 0) {
+      out.push({ file: row.file, line: i + 1,
+        content: "states Node " + stated + " but engines.node requires >=" + floor });
+    }
+  });
+  if (seen === 0) {
+    out.push({ file: row.file, line: 1,
+      content: "no line holds " + JSON.stringify(row.marker) + ", which states the supported Node version" });
+  }
+  return out;
 }
 
 // engines.node states a MINIMUM, and setup-node takes a version spec, so the
@@ -15068,6 +15126,89 @@ function _keyedInsertRe(head, tail, bound) {
 }
 
 var KNOWN_ANTIPATTERNS = [
+  {
+    id: "a-mail-listener-sends-a-raw-error-message",
+    primitive: "frameworkError._publicText",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /\b_(?:write(?:Tagged|Err|No)|sendRequestError)\([^;]*\((err|e) && \1\.message\) \|\|/,
+    allowlist: [],
+    fixtures: {
+      fires: [
+        "  _writeTagged(socket, tag, \"NO \" + ((err && err.message) || \"List failed\").slice(0, ERR_CLAMP));",
+        "  _writeErr(socket, ((err && err.message) || \"stat failed\").slice(0, ERR_CLAMP));",
+        "  _writeNo(socket, ((e && e.message) || \"validation failed\").slice(0, ERR_CLAMP));",
+        "  _sendRequestError(null, type, (err && err.message) || \"subscribePush threw\");",
+      ],
+      quiet: [
+        "  _writeTagged(socket, tag, \"NO \" + _publicText(err, \"List failed\").slice(0, ERR_CLAMP));",
+        "  _emit(\"mail.server.x\", { error: (err && err.message) || String(err) }, \"failure\");",
+      ],
+    },
+    reason: "A mail store can be backed by another server, and the error it throws then has upstream: true and quotes that server's answer. A listener that writes the error's message to its client sends the answer to a stranger. Build the reply with _publicText(err, fallback), which returns a fixed sentence for those errors and the message for all others.",
+  },
+  {
+    id: "a-reply-parsed-without-the-upstream-mark",
+    primitive: "frameworkError._readReply",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /=\s*safe(?:Json|Xml)\.parse\(\w*[rR]es\.body[,)]/,
+    allowlist: [],
+    fixtures: {
+      fires: [
+        "    var tokenResp = safeJson.parse(res.body);\n",
+        "      var doc = safeXml.parse(initRes.body, LIST_PARSE_OPTS);\n",
+      ],
+      quiet: [
+        "    var doc = _readReply(function () { return safeXml.parse(res.body); });\n",
+      ],
+    },
+    reason: "The parse error of another server's reply quotes the reply, and the error page or problem details write that message to the client unless the error has upstream: true. Parse the reply inside _readReply(function () { ... }).",
+  },
+  {
+    id: "an-error-quotes-a-reply-without-the-upstream-mark",
+    primitive: "frameworkError._markUpstream",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /\bthrow (?:new \w+Error|_err)\((?:(?!;\s*[\n}])[\s\S]){0,4000}?(?:JSON\.stringify\((?:rv|res|resp|rsp)\)|\w+Doc\.Error\.|\bparsed\.(?:hostname|action|error_description|errorCodes)\b|" response is not valid JSON|\bconfig\.issuer\b|\bprofile\.sub\b|\bpolicy\.(?:version|mode)\)|\bJSON\.stringify\(methods\)|\bjws\.header\.|\bnode\.claims\.iss\b)/,
+    allowlist: [],
+    fixtures: {
+      fires: [
+        "    throw new OAuthError(\"a/b\",\n      \"no request_uri (got \" +\n      JSON.stringify(rv).slice(0, 200) + \")\");\n",
+        "    throw _err(\"a/b\",\n      \"returned error: \" + (completeDoc.Error.Code || \"unknown\"), false);\n",
+        "    throw new BotChallengeError(\"a/b\",\n      \"hostname '\" + parsed.hostname + \"' not allowed\");\n",
+        "        throw new OAuthError(\"a/b\",\n          \"discovery issuer '\" + config.issuer + \"' does not match\");\n",
+        "    throw new SmtpPolicyError(\"a/b\",\n      \"mode must be x, got \" +\n      JSON.stringify(policy.mode));\n",
+      ],
+      quiet: [
+        "    throw _markUpstream(new OAuthError(\"a/b\",\n      \"(got \" + JSON.stringify(rv) + \")\"));\n",
+        "    throw _err(\"a/b\", \"plain\");\n    log(JSON.stringify(rv));\n",
+        "  catch (e) { throw new McpError(\"a/b\", \"plain\"); }\n  if (isLoopback(parsed.hostname)) return;\n",
+      ],
+    },
+    reason: "An error whose message quotes another server's reply reaches the application's error page or problem details, which write the message to the client unless the error has upstream: true. Wrap the constructor in _markUpstream(...).",
+  },
+  {
+    id: "an-unusable-expected-value-turns-its-check-off",
+    primitive: "validateOpts.expectedString / validateOpts.expectedStrings",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /\.expected[A-Z]\w*\s*!=\s*null\b|\btypeof\s+\w+\.expected[A-Z]\w*\s*===?\s*["']string["']/,
+    allowlist: [],
+    fixtures: {
+      fires: [
+        "  if (opts.expectedIssuer != null) {",
+        "  var issuer = typeof opts.expectedIssuer === \"string\" ? opts.expectedIssuer : null;",
+        "  if (typeof opts.expectedFingerprint === \"string\" && opts.expectedFingerprint.length > 0) {",
+      ],
+      quiet: [
+        "  validateOpts.expectedString(opts, \"expectedIssuer\", \"x.verify\", XError, \"x/bad-opt\");",
+        "  if (opts.expectedIssuer !== undefined && issuer !== opts.expectedIssuer) {",
+        "  if (typeof opts.expectedHash !== \"string\") {",
+      ],
+    },
+    reason: "An expected issuer, audience, nonce or fingerprint turns a check on. A guard that runs the check only when the value is usable skips it for a null, an empty string or a value of the wrong type, so a lost setting accepts what the caller asked to refuse. Refuse an option that is present and unusable with validateOpts.expectedString, then test the value against undefined.",
+  },
   {
     id: "a-defaulted-options-parameter-is-read",
     primitive: "validateOpts (read the keys the parameter accepts) or remove the parameter",
@@ -17137,7 +17278,7 @@ var KNOWN_ANTIPATTERNS = [
     // call that does ONE lookup instead of two and closes a small race
     // window in cluster-shared agent registries (no observer can see
     // the half-built state between `.has(k) === false` and `.set(k)`).
-    // The engines floor is >=26.13.1, so every lib/ module may call it.
+    // The engines floor is on the 26 line, so every lib/ module may call it.
     //
     // The family: this entry (A, `var X = M.get(k); if (!X) ... .set(`),
     // map-has-then-set (braced `if (!M.has(k)) {`), map-has-then-set-braceless,
@@ -18859,7 +19000,9 @@ var KNOWN_ANTIPATTERNS = [
 
   { id: "mw-uses-real-appshutdown-addphase", primitive: "the app-shutdown handle exposes addPhase(phase) — a .registerPhase( call is a silently-dead phase registration against a method that does not exist, so the phase never runs at shutdown", scanScope: "lib", regex: /\.registerPhase\s*\(/, allowlist: [], reason: "b.appShutdown.create returns a handle whose phase-registration method is addPhase, not registerPhase. A caller that wrote handle.registerPhase(...) would get a no-op (or a TypeError at call time) and its teardown phase would never fire — the kind of silent miswiring where a documented shutdown step simply never runs. No lib site calls registerPhase today; this detector keeps the wrong method name from entering lib/. Empty allowlist — a registerPhase call is always the miswire." },
 
-  { id: "body-parser-write-error-connection-close", primitive: "lib/middleware/body-parser.js's _writeError(res, status, message, code) response must set Connection: close — a body-parse rejection abandons the request stream mid-body, so the 4xx must force a socket teardown (RFC 9112 §9.6) to close the request-smuggling reuse window", scanScope: "lib", skipCommentLines: true, regex: /function _writeError\s*\(\s*res\s*,\s*status\s*,\s*message\s*,\s*code\s*\)[\s\S]{0,500}?res\.writeHead\s*\((?:(?!res\.end\b)(?!Connection)[\s\S]){0,500}?res\.end\b/, allowlist: [], reason: "_writeError is the generic body-parse rejection writer (malformed JSON, poisoned key, oversize payload); pairing the 4xx with Connection: close stops an upstream proxy reusing a socket whose request stream the parser abandoned mid-body (request-smuggling desync, RFC 9112 §9.6). Block-scoped to the _writeError(res, status, message, code) signature unique to body-parser.js (tus-upload / static / webhook _writeError carry different signatures): the regex matches the function's writeHead(...)…res.end window ONLY when that window carries no Connection token, so removing Connection: close from THIS writer fires even though the inline smuggling/chunked writers keep theirs. Empty allowlist — dropping Connection: close here re-opens the desync window." },
+  { id: "wait-loop-must-not-use-the-wall-clock", primitive: "a wait, heartbeat or watchdog with a time limit must measure elapsed time with performance.now(), never Date.now()", scanScope: "lib", skipCommentLines: true, regex: /\bwhile\s*\([^\n]*\bDate\.now\(\)|\b(?:\w*[dD]eadline|_lastPongAt|runningSince|spawnedAt)\s*=\s*Date\.now\(\)/, allowlist: [], reason: "Date.now() follows the system clock, which an NTP correction or a resumed virtual machine moves. A forward step ends such a loop at once: a file lock is reported as timed out, a daemon that is still finishing is killed, and a mail server drops the connections it is draining. A backward step makes the loop run past its limit. performance.now() only moves with elapsed time. Behavior is covered by wait-budget-clock-step.test.js." },
+
+  { id: "body-parser-write-error-connection-close", primitive: "lib/middleware/body-parser.js's _writeError(req, res, status, message, code) response must set Connection: close — a body-parse rejection abandons the request stream mid-body, so the 4xx must force a socket teardown (RFC 9112 §9.6) to close the request-smuggling reuse window", scanScope: "lib", skipCommentLines: true, regex: /function _writeError\s*\(\s*req\s*,\s*res\s*,\s*status\s*,\s*message\s*,\s*code\s*\)[\s\S]{0,500}?res\.writeHead\s*\((?:(?!res\.end\b)(?!_connectionHeader\(res, "close", req\))[\s\S]){0,500}?res\.end\b/, allowlist: [], reason: "_writeError is the generic body-parse rejection writer (malformed JSON, poisoned key, oversize payload); pairing the 4xx with Connection: close stops an upstream proxy reusing a socket whose request stream the parser abandoned mid-body (request-smuggling desync, RFC 9112 §9.6). Block-scoped to the _writeError(req, res, status, message, code) signature unique to body-parser.js (tus-upload / static / webhook _writeError carry different signatures): the regex matches the function's writeHead(...)…res.end window ONLY when that window does not call _connectionHeader with \"close\", which writes the header on HTTP/1.x, so removing Connection: close from THIS writer fires even though the inline smuggling/chunked writers keep theirs. Empty allowlist — dropping Connection: close here re-opens the desync window." },
 
   { id: "queue-local-no-raw-jobs-table", primitive: "every jobs-table SQL reference must flow through the configured, safeSql-quoted qTable variable (resolved by _resolveTableRef via safeSql.quoteIdentifier / quoteQualified) — a raw `FROM _blamejs_jobs` / `INTO _blamejs_jobs` / `UPDATE _blamejs_jobs` literal hardcodes the default name and bypasses BYO-table + dialect quoting", scanScope: "lib", skipCommentLines: true, regex: /\b(?:FROM|INTO|UPDATE|DELETE FROM|JOIN)\s+_blamejs_jobs\b/, allowlist: [], reason: "queue-local now supports an operator-supplied config.table (validated + dialect-quoted by _resolveTableRef, held in qTable); every enqueue/lease/dlq statement interpolates qTable. A statement that hardcodes the raw `_blamejs_jobs` literal after a SQL keyword would ignore the BYO table and skip identifier quoting. The DEFAULT_TABLE / SEAL_TABLE constant declarations (`var X = \"_blamejs_jobs\"`) carry no preceding SQL keyword so they don't match, and skipCommentLines blanks the doc references — no per-file allowlist needed; any match is a real raw reference." },
 
@@ -18880,6 +19023,51 @@ var KNOWN_ANTIPATTERNS = [
   { id: "regex-polynomial-whitespace-in-repeated-group", primitive: "a regex literal must not place an optional-whitespace `\\s*` / `\\s+` at the END of a repeated group (the `(?:…\\s*)*` / `…\\s*)+` shape) — the same whitespace can be consumed either inside the group or by surrounding whitespace, so a crafted input backtracks polynomially (CWE-1333 ReDoS). Consume whitespace as a single disjoint alternative `(?:\\s|…)*` instead, and match block comments with the star-not-slash form, never a lazy `[\\s\\S]*?`.", scanScope: "lib", skipCommentLines: true, regex: /\\s[*+]\)[*+]/, allowlist: [], reason: "CodeQL js/polynomial-redos (alert 330) flagged lib/external-db.js's leading-keyword classifier `/^\\s*(?:\\/\\*…\\s*|--…\\s*)*([A-Za-z]+)/` — the `\\s*` both before AND at the tail of the repeated group gives two ways to consume the same whitespace run, so a SQL string of nested `/**/` or `*/--` comment runs backtracks polynomially; reused by the new OTel db.operation path it became a taint sink. Rewritten to `/^(?:\\s|\\/\\*(?:[^*]|\\*(?!\\/))*\\*\\/|--[^\\n]*\\n)*([A-Za-z]+)/` (disjoint single-char alternatives). codebase-patterns is a curated detector set, not a taint/ReDoS analyzer like CodeQL — this closes the specific shape locally so the next agent-authored comment-skip regex trips the gate before CI. Empty allowlist — a `\\s*)*` / `\\s+)+` tail in a lib regex is the ReDoS tell; allowlist a genuinely-anchored case with its structural reason." },
 
   { id: "line-listener-handler-must-return-its-async-work", primitive: "a mail listener that reads one command at a time waits for the value its handler returns, so a handler that STARTS a promise chain as a bare statement (`Promise.resolve()` then `.then(...)`, with no `return`) hands the reader nothing to wait for and the next command is dispatched against state the chain has not written yet — return the chain", scanScope: "lib", skipCommentLines: true, regex: /^[ \t]+(?:[A-Za-z_$][\w$.]*\((?:[^()\n]{0,80},[ \t]*)?)?Promise\.resolve\(\)\s*\n\s*\.then\(/m, allowlist: ["lib/mail-server-submission.js", "lib/mail-server-jmap.js", "lib/mail-bounce.js", "lib/a2a-tasks.js", "lib/lro.js"], reason: "v0.18.61, Codex P1 on both review rounds. The pipelined-credential race (#700) was fixed by serializing the reader: take one line, wait for the handler, take the next. That only works for handlers that RETURN their work, and most did not — they started a chain and returned undefined, so the reader's `Promise.resolve(undefined).then(step)` advanced immediately and the race survived on every path except the single handler the issue happened to name. Eighteen sites across mail-server-imap.js, mail-server-pop3.js and mail-server-managesieve.js. The NESTING matters as much as the count: pop3's PASS did return its verify chain, but the session stage moves inside `_enterTransaction`, which opens the mailbox in a further chain of its own, so awaiting the credential check still read the next command against a session that was not authenticated yet. `_enterTransaction` now returns its chain, `runSaslStep` returns whatever `onSuccess` returns, and every `_handleX` returns what it starts. Allowlist, each for a stated reason rather than to pass the gate: mail-server-submission.js does not use a returned-promise reader at all — it holds the buffer on `state.commandPending` and the handler resumes the drain when it replies, which is a different and equally serialized mechanism; mail-server-jmap.js and mail-bounce.js read an HTTP request BODY (`req.on(\"data\")`), not a command stream, so there is no next command to order against; a2a-tasks.js and lro.js are not listeners and have no reader. A new line-protocol listener written with a bare chain start trips this. The matcher also reads through a WRAPPING call, because the first version anchored on a bare `Promise.resolve()` at the start of a line and eight POP3 handlers spelled it `_storeWork(state, Promise.resolve()...)` — STAT, LIST, RETR, DELE, RSET, TOP, UIDL and the UPDATE-state commit, every TRANSACTION verb the listener has. That is what a `DELE` pipelined behind a `STAT` rode through: the store call was registered for the session-end wait and then dropped on the floor as far as the reader was concerned, so the queued command ran while the previous one was still in the store and, after a post-STARTTLS idle timeout, after the connection was torn down. Behavioural coverage is testPostStlsTimeoutStopsTheReader.", },
+
+  { id: "json-rpc-error-code-declared-outside-the-shared-helper", primitive: "read the JSON-RPC 2.0 reserved error codes from lib/json-rpc.js (`jsonRpc.CODES.*`) and build error envelopes with `jsonRpc.error`, rather than declaring -32700 / -3260x again", scanScope: "lib", skipCommentLines: true, regex: /(?:=|:|\?|,|\()\s*-32(?:700|60[0-3])\b/, allowlist: ["lib/json-rpc.js"], reason: "The MCP guard and the A2A task middleware each declared the five reserved codes and each decided for itself which request ids it accepted, and both accepted ids JSON-RPC does not have (a fraction, and in A2A an object that was then echoed back). lib/json-rpc.js holds the codes, the envelope builders and `isRequestId`." },
+
+  {
+    id: "received-request-destroyed-before-its-reply",
+    primitive: "safeBuffer.collectStream(req, …) to read a request body under a cap, or safeBuffer._discardRequest(req) before a refusal",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /\breq\.destroy\(/,
+    allowlist: [
+      // `req` is an outbound request in these four.
+      "lib/http-client.js", "lib/local-http.js", "lib/network-dns.js", "lib/network-dns-resolver.js",
+      // The parser cannot find the end of a body with malformed chunked framing.
+      "lib/middleware/body-parser.js",
+      // _discardRequest ends a request that is still unfinished after its reply.
+      "lib/safe-buffer.js",
+    ],
+    fixtures: {
+      fires: [
+        "        req.destroy();",
+        "        try { req.destroy(); } catch (_e2) { /* socket already torn down */ }",
+      ],
+      quiet: ["    safeBuffer._discardRequest(req).then(function () {", "      stream.destroy();"],
+    },
+    reason: "Destroying a request that a server received closes the connection, so a client that sent an oversized body saw a reset where the handler had written a 413. Seven body readers did it.",
+  },
+
+  {
+    id: "connection-header-written-without-checking-the-protocol",
+    primitive: "requestHelpers._connectionHeader(res, value), which returns the Connection header for an HTTP/1.x response and nothing for HTTP/2",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /["']?\b[Cc]onnection["']?\s*[:,]\s*["'](?:close|keep-alive)["']/,
+    allowlist: [
+      // A list of hop-by-hop header names.
+      "lib/http-client-cache.js",
+    ],
+    fixtures: {
+      fires: ["    \"Connection\":     \"close\",", "    res.setHeader(\"Connection\", \"keep-alive\");"],
+      quiet: ["    Object.assign(headers, requestHelpers._connectionHeader(res, \"close\"));"],
+    },
+    reason: "HTTP/2 has no Connection header. Node drops it and writes an UnsupportedWarning to stderr, so a routine refusal or event stream over HTTP/2 logged a warning. Seven replies did it.",
+  },
+
+  { id: "json-schema-keyword-evaluated-outside-a-validator", primitive: "validate a value against a JSON Schema document with b.jsonSchema.compile, rather than testing the schema's keywords one at a time", scanScope: "lib", skipCommentLines: true, regex: /\bschema\.(?:additionalProperties\s*===?\s*false|(?:minLength|maxLength|minItems|maxItems|minimum|maximum)\b[^\n]{0,80}\b(?:value|val|input|instance)\b[^\n]{0,20}[<>])/, allowlist: ["lib/json-schema.js", "lib/safe-json.js"], reason: "b.mcp.validateToolInput evaluated a subset of JSON Schema by hand and ignored every keyword it did not implement, so a tool schema using const, anyOf, not, $ref, exclusiveMinimum, multipleOf or uniqueItems accepted the values it was written to refuse. Allowlisted: lib/json-schema.js is the 2020-12 validator; lib/safe-json.js documents its `schema` option as a subset and refuses a `format` it does not implement." },
 
   { id: "line-listener-auth-step-must-be-returned", primitive: "a mail listener's SASL / authentication step is asynchronous and moves the session's stage, so a call to `_runAuthStep` / `_completeAuthenticate` / `_enterTransaction` / `runSaslStep` made as a BARE STATEMENT hands the reader nothing to wait for and the next command is read against a session that has not finished authenticating — return the call", scanScope: "lib", skipCommentLines: true, regex: /^[ \t]+(?:[A-Za-z_$][\w$.]*\.)?(?:_runAuthStep|_completeAuthenticate|_enterTransaction|runSaslStep)\s*\(/m, allowlist: ["lib/mail-server-submission.js"], reason: "v0.18.61, the same P1 class as line-listener-handler-must-return-its-async-work and found on the round AFTER it, which is why it gets its own matcher. Returning the promise chains was not enough: the authentication helpers were called as bare statements, so the value never reached the pump even where the handler returned what it had. Five sites survived the first sweep — imap `_handleAuthenticate` calling `_runAuthStep`, managesieve `_completeAuthenticate` (both the resume and the fresh-exchange arms), its `_runAuthStep` not returning `runSaslStep`, and its `_continueSaslExchange`. The consequence is worse than a plain ordering bug: with a command already buffered the reader treats it as the NEXT SASL response, so a valid authentication is abandoned by a client that merely pipelined. Allowlist names mail-server-submission.js alone, and for a reason rather than to pass: its reader is not promise-based — it holds the client's pipelined remainder on `state.commandPending` and resumes the drain when the handler answers — so a bare call there is correct PROVIDED the flag is held. Writing this detector is what found that its AUTH path did NOT hold it, unlike the sender-policy hook beside it, so two pipelined credential exchanges were verified concurrently on an unauthenticated session; `_runAuthStep` now sets the flag before its first yield and clears it on every arm. That is covered by a behavioural test rather than by this entry. For the other three listeners the allowlist is empty: these four helpers exist to change authentication state, and a caller with nothing to wait for is the bug. Proven by reverting `return mailServerNet.runSaslStep(` in mail-server-managesieve.js and watching it fire there.", },
 
@@ -22050,6 +22238,62 @@ var KNOWN_ANTIPATTERNS = [
       ],
     },
     reason: "Whether an IP-literal servername names the dial host is one question, and four modules (SMTP transport, Redis client, WebSocket client, syslog sink) each answered it with their own string compare after removing brackets. None compared by address, so the host's own IPv6 address written in another form (`0:0:0:0:0:0:0:1` for `::1`) was refused, and four other dials (connectWithEch, NTS-KE, DNS-over-TLS, the https proxy agent) did not ask at all and checked the certificate against the host. Merge b.network.tls.identityFor(host, servername, { label, errorClass, code }) into the dial options instead: it returns `{ servername }` for a name and `{}` for an address, compares an IP-literal servername to the host by address, and throws the caller's own error class and code for one naming another address. Matches sniFor compared with undefined or null in either order, a negated sniFor call, and an IP-literal test applied to a servername.",
+  },
+
+  {
+    id: "isip-on-a-host-that-may-carry-brackets",
+    primitive: "ipUtils.dialHost(host) before net.isIP, or network-tls _dialHostForm(host)",
+    scanScope: "lib",
+    skipCommentLines: true,
+    // net.isIP("[::1]") is 0, so an IP test on a host as an operator or a URL
+    // spells it reads a bracketed IPv6 address as a name. Matches net.isIP and
+    // net.isIPv6 given an identifier or property named host, hostname, dialHost
+    // or servername with nothing removing the brackets in the call.
+    regex: /\b(?:net|_net\(\)|net\(\))\.isIP(?:v6)?\(\s*(?:[\w$]+\.)*(?:host|hostname|dialHost|servername)\s*\)/,
+    allowlist: [
+      // _urlVerdict removes the brackets on the line above its test.
+      "lib/ai-output.js",
+      // checkUrlTextual removes the brackets on the line above its test.
+      "lib/ssrf-guard.js",
+      // Every lookup and resolve entry passes the host through
+      // _validateHostShape, which throws dns/bad-host for a bracketed host.
+      "lib/network-dns.js",
+    ],
+    fixtures: {
+      fires: [
+        "  var hostIsIp = net.isIP(host) > 0;",
+        "  if (net.isIP(opts.host)) return true;",
+        "  if (net.isIPv6(parsed.hostname)) return null;",
+      ],
+      quiet: [
+        "  var fam = net.isIP(ipUtils.dialHost(host));",
+        "  var family = net.isIP(bare);",
+        "  if (net.isIPv4(host)) return host;",
+      ],
+    },
+    reason: "b.network.tls.checkServerIdentity9525 classified its host with a bare net.isIP(host), so `[::1]` was matched as a DNS name: a certificate whose dNSName SAN was the text `[::1]` was accepted and one carrying the right iPAddress SAN was refused (the flaw Node fixed in its own matcher as CVE-2026-143943). Remove the brackets with ipUtils.dialHost before the test. The allowlisted files test a host that has already lost its brackets or is refused when it has them.",
+  },
+
+  {
+    id: "vendored-post-quantum-required-outside-pqc-software",
+    primitive: "b.pqcSoftware (lib/pqc-software.js)",
+    scanScope: "lib",
+    skipCommentLines: true,
+    // The vendored verify throws a RangeError on a wrong-length signature.
+    // lib/pqc-software.js returns false for one, so every signature check has
+    // to go through it.
+    regex: /require\(\s*["'][^"']*noble-post-quantum(?:\.cjs)?["']\s*\)/,
+    allowlist: [
+      // The module that wraps verify.
+      "lib/pqc-software.js",
+      // Uses ML-KEM-768 only and verifies no signature.
+      "lib/crypto-xwing.js",
+    ],
+    fixtures: {
+      fires: ["var pqc = require(\"./vendor/noble-post-quantum.cjs\");"],
+      quiet: ["var pqcSoftware = require(\"./pqc-software\");"],
+    },
+    reason: "@noble/post-quantum 0.8 throws on a signature of the wrong length where it returned false before, so S/MIME verify, SAML logout and the vendored-data check reported a short signature as an internal verify failure instead of a bad signature. Require lib/pqc-software.js, whose verify returns false for it.",
   },
 
   {
@@ -25394,6 +25638,70 @@ function testWikiPortAgreesAcrossArtifacts() {
     bad);
 }
 
+// The wiki compose files name the wiki image by release. A tag left behind
+// deploys an old framework on the Node release that image was built with. The
+// container workflow publishes the tag without a leading "v".
+function _wikiImageTagFindings(composePath, src, version) {
+  var found = [];
+  var images = 0;
+  src.split(/\r?\n/).forEach(function (line, idx) {
+    var named = /^\s*image:\s*["']?(\S*blamejs-wiki)(?::([^\s"'@]+))?/.exec(line);
+    if (!named) return;
+    images += 1;
+    if (named[2] === version) return;
+    found.push({ file: composePath, line: idx + 1,
+      content: named[1] + " is tagged " + JSON.stringify(named[2] || null) + ", package.json is " + version });
+  });
+  if (images === 0) {
+    found.push({ file: composePath, line: 1, content: "names no blamejs-wiki image, so its tag cannot be checked" });
+  }
+  return found;
+}
+
+// Caddy runs in its own container and reaches the wiki over the compose
+// network, so a loopback default for WIKI_BIND answers the container's own
+// health check and refuses the proxy.
+function _wikiLoopbackBindFindings(composePath, src) {
+  var found = [];
+  src.split(/\r?\n/).forEach(function (line, i) {
+    if (/^\s*WIKI_BIND:\s*["']?(?:\$\{WIKI_BIND:-)?(?:127\.|localhost|\[?::1)/.test(line)) {
+      found.push({ file: composePath, line: i + 1,
+        content: "WIKI_BIND defaults to a loopback address, which the proxy container cannot reach: " + line.trim() });
+    }
+  });
+  return found;
+}
+
+function testWikiComposeBindIsReachableByTheProxy() {
+  var bad = [];
+  ["examples/wiki/docker-compose.yml", "examples/wiki/docker-compose.prod.yml"].forEach(function (composePath) {
+    bad = bad.concat(_wikiLoopbackBindFindings(composePath, fs.readFileSync(composePath, "utf8")));
+  });
+  ["      WIKI_BIND: ${WIKI_BIND:-127.0.0.1}", "      WIKI_BIND: localhost", "      WIKI_BIND: \"::1\""].forEach(function (src) {
+    check("wiki bind matcher fires on " + src.trim(), _wikiLoopbackBindFindings("x", src).length === 1);
+  });
+  ["      WIKI_BIND: ${WIKI_BIND:-0.0.0.0}", "      WIKI_BIND: ${WIKI_BIND:-}"].forEach(function (src) {
+    check("wiki bind matcher accepts " + src.trim(), _wikiLoopbackBindFindings("x", src).length === 0);
+  });
+  _report("the wiki compose files bind an address the proxy container can reach", bad);
+}
+
+function testWikiComposeImageTagMatchesTheRelease() {
+  var version = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+  var bad = [];
+  ["examples/wiki/docker-compose.yml", "examples/wiki/docker-compose.prod.yml"].forEach(function (composePath) {
+    bad = bad.concat(_wikiImageTagFindings(composePath, fs.readFileSync(composePath, "utf8"), version));
+  });
+  check("wiki image tag matcher accepts the release tag",
+        _wikiImageTagFindings("x", "    image: ghcr.io/blamejs/blamejs-wiki:1.2.3\n", "1.2.3").length === 0);
+  ["    image: blamejs-wiki:1.2.2\n", "    image: blamejs-wiki:v1.2.3\n", "    image: blamejs-wiki\n", "services:\n"]
+    .forEach(function (src) {
+      check("wiki image tag matcher fires on " + JSON.stringify(src.trim()),
+            _wikiImageTagFindings("x", src, "1.2.3").length === 1);
+    });
+  _report("the wiki compose files name the image of this release", bad);
+}
+
 // Every scripts/release.js path that lands a commit on the release branch (a
 // `git push`) MUST run the touched-backend live-integration gate first. The CI
 // workflows don't invoke test-integration.js, so a backend-protocol lib change
@@ -28646,6 +28954,139 @@ function testKemCallsBindTheKeyType() {
           "asymmetricKeyType before the call (b.crypto.assertKeyType)", _kemKeyTypeViolations(files));
 }
 
+// The calls that compare a key with the algorithm it is used under.
+var KEY_BINDER_SRC = "(?:_assertJwsAlgKey|assertKeyType)";
+
+// The identifiers and member expressions the key argument of a verify call
+// reads, following `opts` in `verify(h, d, opts, s)` to `opts = { key: X }`.
+function _verifyKeyNames(argText, span) {
+  var IDENT = /[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g;
+  var names = argText.match(IDENT) || [];
+  names.slice().forEach(function (name) {
+    var assign = new RegExp("(?:^|[^\\w$.])" + _kemEscapeRe(name) +
+      "\\s*=(?!=)\\s*\\{\\s*key\\s*:\\s*([A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*)", "g");
+    var m;
+    while ((m = assign.exec(span)) !== null) names.push(m[1]);
+  });
+  return names;
+}
+
+function _splitTopLevelArgs(text) {
+  var out = [];
+  var depth = 0;
+  var start = 0;
+  for (var i = 0; i < text.length; i += 1) {
+    var c = text[i];
+    if (c === "(" || c === "[" || c === "{") depth += 1;
+    else if (c === ")" || c === "]" || c === "}") depth -= 1;
+    else if (c === "," && depth === 0) { out.push(text.slice(start, i)); start = i + 1; }
+  }
+  out.push(text.slice(start));
+  return out;
+}
+
+// Findings for one lib/auth file: each node:crypto verify() call whose key was
+// not passed to a binder, or assigned from one, earlier in the same function.
+// A same-file function that calls a binder and verifies nothing itself counts
+// as a binder.
+function _unboundVerifyFindings(content) {
+  var masked = _maskComments(content.replace(/\r\n/g, "\n"));
+  var out = [];
+  var receivers = Object.keys(_kemCryptoBindings(masked).receivers);
+  var destructured = new RegExp("\\{[^}]*\\bverify\\b[^}]*\\}\\s*=\\s*" + KEM_CRYPTO_REQUIRE_SRC);
+  var lead = "(?:" + receivers.map(_kemEscapeRe).concat([KEM_CRYPTO_REQUIRE_SRC]).join("|") + ")";
+  var callSrc = "(?:^|[^\\w$.])" + lead + "\\s*\\.\\s*(?:verify|createVerify)\\s*\\(";
+  if (destructured.test(masked)) callSrc = "(?:" + callSrc + "|(?:^|[^\\w$.])verify\\s*\\()";
+  var anyCall = new RegExp(callSrc);
+  if (!anyCall.test(masked)) return out;
+
+  var binders = [KEY_BINDER_SRC];
+  var fns = _topLevelFunctionBodies("\n" + masked);
+  Object.keys(fns).forEach(function (name) {
+    if (new RegExp("\\b" + KEY_BINDER_SRC + "\\s*\\(").test(fns[name].text) && !anyCall.test(fns[name].text)) {
+      binders.push(_kemEscapeRe(name));
+    }
+  });
+  var binderCall = "(?:[\\w$]+\\.)*(?:" + binders.join("|") + ")\\s*\\(";
+
+  var sig = _tokensWithSubstitutions(masked);
+  var spans = _functionBodySpans(sig);
+  var callRe = new RegExp(callSrc, "g");
+  var m;
+  while ((m = callRe.exec(masked)) !== null) {
+    var openAt = m.index + m[0].length - 1;
+    if (/\bfunction\s+verify\s*\($/.test(masked.slice(Math.max(0, openAt - 40), openAt + 1))) continue;
+    var call = _callArgsAt(sig, openAt);
+    if (call === null) continue;
+    var args = _splitTopLevelArgs(masked.slice(call.start + 1, call.end - 1));
+    var before = masked.slice(_innermostSpan(spans, openAt, masked.length).start, openAt);
+    var bound = args.length >= 3 && _verifyKeyNames(args[2], before).some(function (name) {
+      var n = _kemEscapeRe(name);
+      return new RegExp("(?:^|[^\\w$.])" + n + "\\s*=(?!=)\\s*" + binderCall).test(before) ||
+             new RegExp(binderCall + "[^;{]*?(?:^|[^\\w$.])" + n + "\\s*[,)]").test(before);
+    });
+    if (!bound) {
+      out.push({ line: masked.slice(0, openAt).split("\n").length,
+        content: "node:crypto verify() runs on a key that was not compared with the algorithm it is used under; " +
+                 "pass the key through jwtExternal._assertJwsAlgKey(alg, key, ...) or b.crypto.assertKeyType first" });
+    }
+  }
+  return out;
+}
+
+function testAuthVerifiersBindTheKeyToTheAlgorithm() {
+  var NODE = "var nodeCrypto = require(\"node:crypto\");\n";
+  var BIND = "jwtExternal._assertJwsAlgKey(alg, key, { errorClass: E, code: \"x/y\" });\n";
+  var fixtures = [
+    ["an unbound verify fires", NODE +
+      "function v(alg, key, d, s) {\n  return nodeCrypto.verify(null, d, key, s);\n}\n", 1],
+    ["a JWK kty comparison alone fires", NODE +
+      "function v(alg, jwk, d, s) {\n  jwtExternal._assertAlgKtyMatch(alg, jwk);\n  var key = imp(jwk);\n" +
+      "  return nodeCrypto.verify(null, d, key, s);\n}\n", 1],
+    ["a bound key is silent", NODE +
+      "function v(alg, key, d, s) {\n  " + BIND + "  return nodeCrypto.verify(null, d, key, s);\n}\n", 0],
+    ["a bound key inside an options object is silent", NODE +
+      "function v(alg, key, d, s) {\n  " + BIND + "  var vo = { key: key };\n  vo.padding = 1;\n" +
+      "  return nodeCrypto.verify(\"sha256\", d, vo, s);\n}\n", 0],
+    ["a key assigned from the binder is silent", NODE +
+      "function v(alg, raw, d, s) {\n  var key = bCrypto.assertKeyType(raw, \"ed25519\");\n" +
+      "  return nodeCrypto.verify(null, d, key, s);\n}\n", 0],
+    ["a same-file wrapper around the binder is silent", NODE +
+      "function bindKey(alg, key) {\n  return jwtExternal._assertJwsAlgKey(alg, key, {});\n}\n\n" +
+      "function v(alg, raw, d, s) {\n  var key = bindKey(alg, raw);\n  return nodeCrypto.verify(null, d, wrap(alg, key), s);\n}\n", 0],
+    ["binding a different key fires", NODE +
+      "function v(alg, key, other, d, s) {\n  " + BIND + "  return nodeCrypto.verify(null, d, other, s);\n}\n", 1],
+    ["binding after the call fires", NODE +
+      "function v(alg, key, d, s) {\n  var ok = nodeCrypto.verify(null, d, key, s);\n  " + BIND + "  return ok;\n}\n", 1],
+    ["binding in another function fires", NODE +
+      "function w(alg, key) {\n  " + BIND + "}\n\nfunction v(alg, key, d, s) {\n  return nodeCrypto.verify(null, d, key, s);\n}\n", 1],
+    ["a binder named in a comment fires", NODE +
+      "function v(alg, key, d, s) {\n  // " + BIND + "  return nodeCrypto.verify(null, d, key, s);\n}\n", 1],
+    ["a call on a `crypto` alias fires", "var crypto = require(\"crypto\");\n" +
+      "function v(key, d, s) {\n  return crypto.verify(null, d, key, s);\n}\n", 1],
+    ["a destructured verify fires", "var { verify, sign } = require(\"node:crypto\");\n" +
+      "function v(key, d, s) {\n  return verify(null, d, key, s);\n}\n", 1],
+    ["CRLF source is read the same way", (NODE +
+      "function v(alg, key, d, s) {\n  return nodeCrypto.verify(null, d, key, s);\n}\n").replace(/\n/g, "\r\n"), 1],
+    ["a noble verify is not a node:crypto call", NODE +
+      "function v(pk, d, s) {\n  return pqc.ml_dsa_87.verify(s, d, pk);\n}\n", 0],
+  ];
+  fixtures.forEach(function (row) {
+    var got = _unboundVerifyFindings(row[1]).length;
+    check("algorithm-to-key detector: " + row[0], got === row[2], "expected " + row[2] + " got " + got);
+  });
+  var bad = [];
+  _libFiles().forEach(function (full) {
+    var rel = _relPath(full);
+    if (rel.indexOf("lib/auth/") !== 0) return;
+    _unboundVerifyFindings(fs.readFileSync(full, "utf8")).forEach(function (h) {
+      bad.push({ file: rel, line: h.line, content: h.content });
+    });
+  });
+  _report("the key passed to every node:crypto verify() call in lib/auth is bound to its algorithm before " +
+          "the call (jwtExternal._assertJwsAlgKey / b.crypto.assertKeyType)", bad);
+}
+
 function testRegistryTablesAreSnapshotted() {
   var fixtureSrc = "// registry: https://example.test/r\nvar T = { a: 1 };\n";
   var fixtureReg = { r: { url: "https://example.test/r", anchors: ["lib/x.js#T"] } };
@@ -29562,6 +30003,8 @@ async function run() {
   testAMessageFirstErrorIsNotBuiltCodeFirst();
   testFuzzBaseImageDigestAgreesAcrossDockerfiles();
   testWikiPortAgreesAcrossArtifacts();
+  testWikiComposeImageTagMatchesTheRelease();
+  testWikiComposeBindIsReachableByTheProxy();
   testReleasePushPathsRunLiveIntegration();
   testReleaseUnresolvedThreadsFailClosedAtPageCap();
   testSqlWhereDelegatorForwardsArguments();
@@ -29612,6 +30055,7 @@ async function run() {
   testShapeFactoriesValidateOnlyViaShape();
   testRegistryTablesAreSnapshotted();
   testKemCallsBindTheKeyType();
+  testAuthVerifiersBindTheKeyToTheAlgorithm();
   testKnownAntipatterns();
 
   // Final cumulative assertion — every detector is a hard gate.

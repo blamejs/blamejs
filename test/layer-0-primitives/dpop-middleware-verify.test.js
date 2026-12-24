@@ -277,18 +277,36 @@ async function testAthBinding() {
   check("ath: proof bound to a different token is refused", rMismatch.status === 401 && rMismatch.nextCalled === false);
 }
 
-// A throwing getAccessToken is swallowed (drop-silent request-shape reader): the
-// proof proceeds without ath binding rather than crashing the request.
-async function testGetAccessTokenThrowSwallowed() {
+// The ath and nonce checks are skipped only when the callback answers null or
+// undefined. A callback that throws, or answers another unusable value, is a
+// refused request, and its message does not reach the client.
+async function testUnusableCallbackAnswerIsRefused() {
   var key = _ecPem();
-  var mw = b.middleware.dpop({
-    replayStore: _ns(),
-    getHtu: function () { return HTU; },
-    getAccessToken: function () { throw new Error("boom extracting bearer"); },
-  });
-  var proof = await _proof(key);
-  var r = await _call(mw, _req({ headers: { dpop: proof } }));
-  check("getAccessToken throw: swallowed → no ath enforced → proof proceeds", r.nextCalled === true);
+  var answers = {
+    throws:   function () { throw new Error("boom internal detail"); },
+    rejects:  function () { return Promise.reject(new Error("boom internal detail")); },
+    "empty string": function () { return ""; },
+    zero:     function () { return 0; },
+    "false":  function () { return false; },
+    object:   function () { return {}; },
+  };
+  var callbacks = ["getAccessToken", "getNonce"];
+  for (var c = 0; c < callbacks.length; c += 1) {
+    var kinds = Object.keys(answers);
+    for (var k = 0; k < kinds.length; k += 1) {
+      var opts = { replayStore: _ns(), getHtu: function () { return HTU; } };
+      opts[callbacks[c]] = answers[kinds[k]];
+      var r = await _call(b.middleware.dpop(opts), _req({ headers: { dpop: await _proof(key) } }));
+      check(callbacks[c] + " " + kinds[k] + ": the request is refused",
+            r.status === 401 && r.nextCalled === false, r.status + "/" + r.nextCalled);
+      check(callbacks[c] + " " + kinds[k] + ": the callback's error is not sent",
+            String(r.cap.body).indexOf("boom") === -1);
+    }
+    var absent = { replayStore: _ns(), getHtu: function () { return HTU; } };
+    absent[callbacks[c]] = function () { return undefined; };
+    var ok = await _call(b.middleware.dpop(absent), _req({ headers: { dpop: await _proof(key) } }));
+    check(callbacks[c] + " undefined: the check is skipped", ok.nextCalled === true);
+  }
 }
 
 // ---- getNonce callback (operator-owned nonce, requireNonce off) ----
@@ -320,9 +338,8 @@ async function testGetNonceCallback() {
         rWrong.status === 401 && /use_dpop_nonce/.test(rWrong.cap.body));
 }
 
-// getNonce returning null skips nonce enforcement; a throwing getNonce is
-// swallowed the same way (documented drop-silent).
-async function testGetNonceNullAndThrow() {
+// getNonce returning null skips nonce enforcement.
+async function testGetNonceNull() {
   var key = _ecPem();
   var mwNull = b.middleware.dpop({
     replayStore: _ns(),
@@ -332,15 +349,6 @@ async function testGetNonceNullAndThrow() {
   var p1 = await _proof(key);
   var r1 = await _call(mwNull, _req({ headers: { dpop: p1 } }));
   check("getNonce null: nonce enforcement skipped → proof proceeds", r1.nextCalled === true);
-
-  var mwThrow = b.middleware.dpop({
-    replayStore: _ns(),
-    getHtu: function () { return HTU; },
-    getNonce: function () { throw new Error("nonce lookup failed"); },
-  });
-  var p2 = await _proof(key);
-  var r2 = await _call(mwThrow, _req({ headers: { dpop: p2 } }));
-  check("getNonce throw: swallowed → proof proceeds", r2.nextCalled === true);
 }
 
 // ---- htu reconstruction edges + method binding ----
@@ -537,9 +545,9 @@ async function run() {
   await testNonceManagerRevoke();
   testLifecycleHooksNoopWithoutNonce();
   await testAthBinding();
-  await testGetAccessTokenThrowSwallowed();
+  await testUnusableCallbackAnswerIsRefused();
   await testGetNonceCallback();
-  await testGetNonceNullAndThrow();
+  await testGetNonceNull();
   await testHtuReconstructStripsQueryAndFragment();
   await testHtuCannotReconstruct();
   await testMethodMismatchAndMissing();

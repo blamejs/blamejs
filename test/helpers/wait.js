@@ -69,14 +69,15 @@ async function waitUntil(predicate, opts) {
   var timeoutMs = typeof opts.timeoutMs === "number" ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
   var intervalMs = typeof opts.intervalMs === "number" ? opts.intervalMs : DEFAULT_INTERVAL_MS;
   var label = opts.label || "condition";
-  var deadline = Date.now() + timeoutMs;
+  // performance.now() does not move when the system clock is corrected.
+  var deadline = performance.now() + timeoutMs;
   // A throw DURING polling is not the verdict. The predicate is being asked
   // repeatedly precisely because the thing it looks at is still settling, and
   // one that raises early and answers later has not failed — reporting that
   // exception as the reason for the timeout sends the reader after something
   // the predicate has stopped doing. So the loop swallows a throw as "not yet"
   // and keeps nothing from it.
-  while (Date.now() < deadline) {
+  while (performance.now() < deadline) {
     var rv;
     try { rv = await predicate(); }
     catch (_notYet) { rv = false; }

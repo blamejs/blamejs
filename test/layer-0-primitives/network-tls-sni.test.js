@@ -239,6 +239,39 @@ function testCheckServerIdentity9525DottedHost() {
         other && other.code === "tls/pkix-hostname-mismatch", other ? other.code : "matched");
 }
 
+// A bracketed IPv6 host is an address: it matches the iPAddress SAN of that
+// address and no dNSName SAN, including one whose text is the bracketed host.
+// Node's own matcher does the same from 26.15.0 (CVE-2026-143943).
+function testCheckServerIdentity9525BracketedHost() {
+  var csi = b.network.tls.checkServerIdentity9525;
+  function cert(san) { return { subject: { CN: "x" }, subjectaltname: san }; }
+  [
+    ["[::1]", "IP Address:0:0:0:0:0:0:0:1"],
+    ["[2001:db8::1]", "IP Address:2001:DB8:0:0:0:0:0:1"],
+    ["[::ffff:127.0.0.1]", "IP Address:0:0:0:0:0:FFFF:7F00:1"],
+    ["[fe80::1%eth0]", "IP Address:FE80:0:0:0:0:0:0:1"],
+  ].forEach(function (c) {
+    var ok = csi(c[0], cert(c[1]));
+    check("checkServerIdentity9525 matches the bracketed host " + c[0] + " against " + c[1],
+          ok === undefined, ok ? ok.code + " " + ok.message : "");
+    var dns = csi(c[0], cert("DNS:" + c[0]));
+    check("checkServerIdentity9525 refuses " + c[0] + " against a dNSName SAN of the same text",
+          dns && dns.code === "tls/pkix-hostname-mismatch", dns ? dns.code : "matched");
+    var both = csi(c[0], cert("DNS:" + c[0] + ", IP Address:192.0.2.1"));
+    check("checkServerIdentity9525 refuses " + c[0] + " against the dNSName text beside another address",
+          both && both.code === "tls/pkix-hostname-mismatch", both ? both.code : "matched");
+    var wrong = csi(c[0], cert("IP Address:2001:DB8:0:0:0:0:0:99"));
+    check("checkServerIdentity9525 refuses " + c[0] + " against another address",
+          wrong && wrong.code === "tls/pkix-hostname-mismatch", wrong ? wrong.code : "matched");
+  });
+  check("node:tls checkServerIdentity agrees on the bracketed host",
+        nodeTls.checkServerIdentity("[::1]", cert("IP Address:0:0:0:0:0:0:0:1")) === undefined &&
+        nodeTls.checkServerIdentity("[::1]", cert("DNS:[::1]")) !== undefined);
+  var v4 = csi("[127.0.0.1]", cert("IP Address:127.0.0.1"));
+  check("checkServerIdentity9525 refuses a bracketed IPv4 host",
+        v4 && v4.code === "tls/pkix-hostname-mismatch", v4 ? v4.code : "matched");
+}
+
 // A host that the OS resolver or the WHATWG URL parser reads as an IPv4
 // address is an address, whatever its spelling: octal or hex octets, fewer
 // than four parts, a single 32-bit number, a trailing dot, or digits written
@@ -968,9 +1001,7 @@ async function testConnectWithEchBadCaRejects() {
 }
 
 // An operator host written as a bracketed IPv6 literal (`[::1]`) is dialed
-// as the address. Handed to tls.connect with the brackets, Node checks the
-// certificate against the text `[::1]` and the handshake fails with
-// ERR_TLS_CERT_ALTNAME_INVALID. The server presents a certificate carrying
+// as the address. The server presents a certificate carrying
 // only IP:::1, and each dial must complete its handshake.
 async function testBracketedIpv6HostDials(ca) {
   if (!_hasIpv6Loopback()) {
@@ -1351,6 +1382,7 @@ async function run() {
     testIdentityForHelper();
     testIdentityForEveryIpv6Spelling();
     testCheckServerIdentity9525DottedHost();
+    testCheckServerIdentity9525BracketedHost();
     testDialHostForm();
     testCheckServerIdentity9525NonCanonicalIpv4();
     testSniForNonCanonicalIpv4();

@@ -128,6 +128,8 @@ function _makeDockerMysqlDriver() {
   return {
     connect: async function () { return { id: 1 }; },
     query: async function (_client, sqlText, params) {
+      // execFileSync blocks the process, so let the lease renewal timer run first.
+      await new Promise(function (resolve) { setImmediate(resolve); });
       params = params || [];
       var bound = _bindParams(sqlText, params);
       var t = bound.trim();
@@ -156,7 +158,7 @@ function _noopProvider() {
   return {
     ensureSchema:  async function () { /* tables created by hand below */ },
     acquireLease:  async function () { return { nodeId: "n", leaseId: "l", fencingToken: 1, expiresAt: Date.now() + 60000 }; },
-    renewLease:    async function (lease) { return lease; },
+    renewLease:    async function (lease) { return Object.assign({}, lease, { expiresAt: Date.now() + 60000 }); },
     releaseLease:  async function () {},
     currentLeader: async function () { return null; },
   };

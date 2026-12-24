@@ -69,6 +69,20 @@ async function testIssuerAudience() {
   var e2 = null;
   try { await b.cwt.verify(cwt, { algorithms: ["ES256"], publicKey: EC.publicKey, expectedAudience: "svc-3" }); } catch (e) { e2 = e; }
   check("verify: audience not in aud array refused", e2 && e2.code === "cwt/audience-mismatch");
+
+  // An expected value that is present and unusable is refused, never skipped.
+  var plain = await b.cwt.sign({ sub: "s" }, { alg: "ES256", privateKey: EC.privateKey });
+  var names = ["expectedIssuer", "expectedAudience"];
+  var unusable = [undefined, null, "", 0, ["iss-A"]];
+  for (var n = 0; n < names.length; n += 1) {
+    for (var u = 0; u < unusable.length; u += 1) {
+      var got = "NO-THROW";
+      var opts = { algorithms: ["ES256"], publicKey: EC.publicKey };
+      opts[names[n]] = unusable[u];
+      try { await b.cwt.verify(plain, opts); } catch (e) { got = e.code; }
+      check("verify: " + names[n] + " " + JSON.stringify(unusable[u]) + " -> cwt/bad-opt", got === "cwt/bad-opt", got);
+    }
+  }
 }
 
 async function testTaggedAndTamper() {

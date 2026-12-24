@@ -54,6 +54,21 @@ async function testNonceBinding() {
   var multi = await b.eat.sign({ nonce: [b.crypto.generateBytes(16), nonce] }, { alg: "ES256", privateKey: EC.privateKey });
   var m = await b.eat.verify(multi, { algorithms: ["ES256"], publicKey: EC.publicKey, expectedNonce: nonce });
   check("nonce: array form matches when one entry equals expectedNonce", Array.isArray(m.claims.nonce));
+
+  // An expected value that is present and unset is refused, never skipped.
+  var codes = { expectedNonce: "eat/bad-opts", expectedProfile: "eat/bad-opts",
+    expectedIssuer: "cwt/bad-opt", expectedAudience: "cwt/bad-opt" };
+  var names = Object.keys(codes);
+  var unset = [undefined, null, ""];
+  for (var n = 0; n < names.length; n += 1) {
+    for (var u = 0; u < unset.length; u += 1) {
+      var got = "NO-THROW";
+      var opts = { algorithms: ["ES256"], publicKey: EC.publicKey };
+      opts[names[n]] = unset[u];
+      try { await b.eat.verify(eat, opts); } catch (e) { got = e.code; }
+      check("verify: " + names[n] + " " + JSON.stringify(unset[u]) + " -> " + codes[names[n]], got === codes[names[n]], got);
+    }
+  }
 }
 
 async function testDebugStatusAndProfile() {

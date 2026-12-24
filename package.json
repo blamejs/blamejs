@@ -1,6 +1,6 @@
 {
   "name": "@blamejs/core",
-  "version": "0.21.9",
+  "version": "0.21.10",
   "description": "The Node framework that owns its stack.",
   "license": "Apache-2.0",
   "author": "blamejs contributors",
@@ -54,7 +54,7 @@
     "owns-its-stack"
   ],
   "engines": {
-    "node": ">=26.13.1"
+    "node": ">=26.15.1"
   },
   "files": [
     "index.js",

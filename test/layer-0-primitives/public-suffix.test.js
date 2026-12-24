@@ -204,9 +204,10 @@ function testPslConformanceDepartures() {
   });
 
   // 3. An `xn--` label with no decodable payload. domainToASCII answers this
-  //    differently across runtimes: Node 26 maps these to "" and the empty
-  //    check above catches them, while Node 24.21 hands the label back
-  //    unchanged, where it passes the LDH check and reads as a real domain.
+  //    differently across runtimes: Node 20.20.2 maps these to "" and the
+  //    empty check above catches them, while Node 24.21.0 and 26.15.1 hand the
+  //    label back unchanged, where it passes the LDH check and reads as a real
+  //    domain.
   //    The framework decides it, so the verdict does not move with the runtime.
   ["xn--", "xn--a", "xn--zz", "xn--.de", "xn--a.example.com"].forEach(function (bad) {
     var code = null;

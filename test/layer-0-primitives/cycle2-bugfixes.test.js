@@ -56,6 +56,15 @@ async function main() {
   check("safe-buffer: collectStream defineClass error keeps .code = sizeCode (not swapped)",
     !!caught && caught.code === "probe/too-large" && caught.message === "body exceeded max");
 
+  var paused = new (require("node:stream").PassThrough)();
+  paused.pause();
+  paused.end("body");
+  var collected = null;
+  b.safeBuffer.collectStream(paused, { maxBytes: 64 }).then(function (buf) { collected = buf; });
+  await helpers.waitUntil(function () { return collected !== null; },
+    { timeoutMs: 5000, label: "safe-buffer: collectStream reads a stream that was paused" });
+  check("safe-buffer: collectStream reads a stream that was paused", collected.toString() === "body");
+
   // ---- guard-sql: fragment embedded-literal floor covers dollar-quotes + lone ; ----
   function frag(s) { return b.guardSql.validate(s, { contextMode: "fragment", profile: "strict" }).ok; }
   check("guard-sql: $tag$ dollar-quote refused in fragment", frag("x = $tag$secret$tag$") === false);
@@ -76,6 +85,32 @@ async function main() {
     threw(function () { b.mcp.validateToolInput("t", null, inferredObjSchema); }));
   check("mcp: validateToolInput still accepts a valid object for an inferred object schema",
     !threw(function () { b.mcp.validateToolInput("t", { path: "ok" }, inferredObjSchema); }));
+  // A nested schema that describes an object without naming the type is held to
+  // the same rule as the root.
+  [{ properties: { a: { type: "string" } } }, { required: ["a"] }, { additionalProperties: false }].forEach(function (nested) {
+    var shown = JSON.stringify(nested);
+    [["a property", { type: "object", properties: { f: nested } }, function (v) { return { f: v }; }],
+     ["a deeper property", { properties: { g: { properties: { f: nested } } } }, function (v) { return { g: { f: v } }; }],
+     ["an array item", { type: "object", properties: { l: { type: "array", items: nested } } }, function (v) { return { l: [v] }; }],
+    ].forEach(function (site) {
+      ["text", null, 7, ["a"]].forEach(function (bad) {
+        check("mcp: validateToolInput rejects " + JSON.stringify(bad) + " for " + site[0] + " described by " + shown,
+          threw(function () { b.mcp.validateToolInput("t", site[2](bad), site[1]); }));
+      });
+      check("mcp: validateToolInput accepts an object for " + site[0] + " described by " + shown,
+        !threw(function () { b.mcp.validateToolInput("t", site[2](nested.required ? { a: "x" } : {}), site[1]); }));
+    });
+  });
+  check("mcp: validateToolInput keeps an explicit nested type",
+    !threw(function () {
+      b.mcp.validateToolInput("t", { f: null }, { type: "object", properties: { f: { type: ["object", "null"], required: ["a"] } } });
+    }));
+  check("mcp: validateToolInput does not change the schema it is given", (function () {
+    var given = { type: "object", properties: { f: { required: ["a"] } } };
+    var before = JSON.stringify(given);
+    b.mcp.validateToolInput("t", { f: { a: 1 } }, given);
+    return JSON.stringify(given) === before;
+  })());
   check("mcp: assertProtocolVersion honors explicit empty accepted:[]",
     threw(function () {
       b.mcp.assertProtocolVersion({ headers: { "mcp-protocol-version": "2024-11-05" } }, { accepted: [] });

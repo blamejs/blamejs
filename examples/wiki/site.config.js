@@ -52,6 +52,9 @@ var ENTRIES = [
   { slug: "concepts-modernity-posture", title: "Modernity posture",
     group: "Concepts", concept: "modernity-posture",
     card: { description: "TLS 1.3 minimum, ML-KEM-1024 hybrid, SLH-DSA audit signatures, Argon2id passwords. No classical-only fallbacks." } },
+  { slug: "concepts-mcp", title: "Model Context Protocol",
+    group: "Concepts", concept: "mcp",
+    card: { description: "Connect an AI assistant to these docs over stdio or HTTP, and add an MCP endpoint to your own application." } },
 
   // ============================================================
   // Reference — auto-generated tables from harvester modules

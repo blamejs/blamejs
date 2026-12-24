@@ -805,6 +805,7 @@ async function testMultipartCompleteErrorBodyFails() {
     check("complete-error: put rejects",              threw !== null);
     check("complete-error: code = MULTIPART_COMPLETE_FAILED",
           threw && /objectstore\/multipart-complete-failed/.test(threw.code || ""));
+    check("complete-error: the error is marked as another server's answer", threw && threw.upstream === true);
     check("complete-error: abort ran for cleanup",    fake.aborts.length === 1);
   } finally {
     await new Promise(function (r) { fake.server.close(function () { r(); }); });

@@ -23,7 +23,77 @@ function _b64url(buf) {
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+// A proof signed by `pair` with the one-shot (null digest) API, declaring `alg`.
+function _oneShotProof(alg, pair, jwk) {
+  var header  = { typ: "dpop+jwt", alg: alg, jwk: jwk || pair.publicKey.export({ format: "jwk" }) };
+  var payload = { htm: "POST", htu: "https://api.example.com/r",
+                  jti: nodeCrypto.randomUUID(), iat: Math.floor(Date.now() / 1000) };
+  var input = _b64url(JSON.stringify(header)) + "." + _b64url(JSON.stringify(payload));
+  return input + "." + _b64url(nodeCrypto.sign(null, Buffer.from(input, "ascii"), pair.privateKey));
+}
+
+async function _verifyCode(proof, extra) {
+  try {
+    await b.auth.dpop.verify(proof, Object.assign({ htm: "POST", htu: "https://api.example.com/r" }, extra || {}));
+    return "NO-THROW";
+  } catch (e) { return e.code || String(e); }
+}
+
+// A proof whose key is not the key type its alg names is refused, whatever the
+// JWK's own `alg` member says.
+async function testKeyIsBoundToTheDeclaredAlg() {
+  var dsa87 = nodeCrypto.generateKeyPairSync("ml-dsa-87");
+  check("dpop.verify control: an ML-DSA-87 proof verifies",
+        (await _verifyCode(_oneShotProof("ML-DSA-87", dsa87), { algorithms: ["ML-DSA-87"] })) === "NO-THROW");
+
+  var levels = ["ml-dsa-44", "ml-dsa-65"];
+  for (var i = 0; i < levels.length; i += 1) {
+    var weaker = nodeCrypto.generateKeyPairSync(levels[i]);
+    var got = await _verifyCode(_oneShotProof("ML-DSA-87", weaker), { algorithms: ["ML-DSA-87"] });
+    check("dpop.verify: an " + levels[i] + " key under alg ML-DSA-87 is refused",
+          got === "auth-jwt-external/alg-kty-mismatch", got);
+    var relabeled = Object.assign(weaker.publicKey.export({ format: "jwk" }), { alg: "ML-DSA-87" });
+    got = await _verifyCode(_oneShotProof("ML-DSA-87", weaker, relabeled), { algorithms: ["ML-DSA-87"] });
+    check("dpop.verify: an " + levels[i] + " key relabeled ML-DSA-87 is refused",
+          got === "auth-dpop/bad-jwk" || got === "auth-dpop/alg-key-mismatch", got);
+    var unlabeled = weaker.publicKey.export({ format: "jwk" });
+    delete unlabeled.alg;
+    got = await _verifyCode(_oneShotProof("ML-DSA-87", weaker, unlabeled), { algorithms: ["ML-DSA-87"] });
+    check("dpop.verify: an " + levels[i] + " JWK with no alg member is refused",
+          got === "auth-jwt-external/alg-kty-mismatch", got);
+  }
+
+  // X25519 is a key-agreement curve and signs nothing.
+  var xJwk = nodeCrypto.generateKeyPairSync("x25519").publicKey.export({ format: "jwk" });
+  var ed = nodeCrypto.generateKeyPairSync("ed25519");
+  var xGot = await _verifyCode(_oneShotProof("EdDSA", ed, xJwk));
+  check("dpop.verify: an X25519 key under alg EdDSA is refused before the signature check",
+        xGot === "auth-jwt-external/alg-crv-mismatch", xGot);
+  var refusal = null;
+  try {
+    await b.auth.dpop.verify(_oneShotProof("EdDSA", ed, xJwk), { htm: "POST", htu: "https://api.example.com/r" });
+  } catch (e) { refusal = e; }
+  check("dpop.verify: the client is told what is wrong with its own key",
+        /crv/.test(b.problemDetails.fromError(refusal).detail), b.problemDetails.fromError(refusal).detail);
+
+  // RFC 9864 names each curve; EdDSA covers both.
+  var ed448 = nodeCrypto.generateKeyPairSync("ed448");
+  var rows = [
+    ["Ed25519", ed, "NO-THROW"], ["Ed448", ed448, "NO-THROW"],
+    ["EdDSA", ed, "NO-THROW"], ["EdDSA", ed448, "NO-THROW"],
+    ["Ed25519", ed448, "auth-jwt-external/alg-crv-mismatch"],
+    ["Ed448", ed, "auth-jwt-external/alg-crv-mismatch"],
+  ];
+  for (var r = 0; r < rows.length; r += 1) {
+    var code = await _verifyCode(_oneShotProof(rows[r][0], rows[r][1]));
+    check("dpop.verify: alg " + rows[r][0] + " with an " + rows[r][1].publicKey.asymmetricKeyType + " key gives " + rows[r][2],
+          code === rows[r][2], code);
+  }
+}
+
 async function run() {
+  await testKeyIsBoundToTheDeclaredAlg();
+
   var rsa = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
   var rsaJwk = rsa.publicKey.export({ format: "jwk" });   // { kty:"RSA", n, e }
 

@@ -29,7 +29,9 @@
  * loopback server and verification stays on.
  */
 
+var nodeHttp  = require("node:http");
 var nodeHttps = require("node:https");
+var nodeNet   = require("node:net");
 var nodeHttp2 = require("node:http2");
 var nodeCp    = require("node:child_process");
 var nodeFs    = require("node:fs");
@@ -196,6 +198,69 @@ async function _callerAgentChild(b, scenario, srv, base) {
   return out;
 }
 
+async function _sharedLimitChild(b, srv, base) {
+  var agent = b.pqcAgent.create({ maxSockets: 1 });
+  var out = { scenario: "caller-agent-shared-limit" };
+  try {
+    var r = await b.httpClient.request({ url: base + "/held", responseMode: "stream", allowInternal: true,
+      timeoutMs: 20000, agent: agent });
+    var body = "";
+    var ended = new Promise(function (resolve, reject) {
+      r.body.on("data", function (c) { body += c; });
+      r.body.on("end", resolve);
+      r.body.on("error", reject);
+    });
+    await helpers.waitUntil(function () { return srv.held.length === 1; },
+      { timeoutMs: 10000, label: "shared limit: the first response is held open" });
+    var plain = _keepAliveGet(agent, srv.server.address().port, "/plain", "localhost");
+    await wait.passiveObserve(500, "shared limit: a second request waits for the agent's only connection");
+    out.connectionsWhileHeld = srv.connections;
+    srv.held[0].end("last");
+    await Promise.all([ended, plain]);
+    out.body = body;
+    out.connections = srv.connections;
+  } finally {
+    agent.destroy();
+    srv.server.close();
+  }
+  return out;
+}
+
+async function _proxyAgentChild(b, srv, base) {
+  var networkProxy = require("../../lib/network-proxy");
+  var clients = [];
+  var proxy = nodeHttp.createServer();
+  proxy.on("connect", function (req, client) {
+    clients.push(client);
+    var up = nodeNet.connect(srv.server.address().port, "127.0.0.1", function () {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      up.pipe(client);
+      client.pipe(up);
+    });
+    up.on("error", function () { client.destroy(); });
+    client.on("error", function () { up.destroy(); });
+  });
+  await new Promise(function (resolve) { proxy.listen(0, "127.0.0.1", resolve); });
+  var out = { scenario: "caller-agent-proxy", bodies: [] };
+  try {
+    networkProxy.set({ https: "http://127.0.0.1:" + proxy.address().port });
+    b.httpClient.configurePool({ trustedKeepAliveOrigins: [base] });
+    var agent = networkProxy.agentFor(base + "/");
+    out.proxied = agent !== null;
+    for (var i = 0; i < REQUESTS; i += 1) {
+      var r = await b.httpClient.request({ url: base + "/r" + i, allowInternal: true, timeoutMs: 10000, agent: agent });
+      out.bodies.push(r.body.toString("latin1"));
+    }
+    out.tunnels = clients.length;
+    out.idle = _freeSocketCount(agent);
+  } finally {
+    clients.forEach(function (c) { c.destroy(); });
+    proxy.close();
+    srv.server.close();
+  }
+  return out;
+}
+
 function _freeSocketCount(agent) {
   var free = agent.freeSockets || {};
   return Object.keys(free).reduce(function (n, name) { return n + (free[name] || []).length; }, 0);
@@ -328,6 +393,8 @@ async function _child(scenario) {
     var cSrv = await _tlsServer(chain, "127.0.0.1");
     var cBase = "https://localhost:" + cSrv.server.address().port;
     if (scenario === "untrust-closes-pooled") return _untrustChild(b, cSrv, cBase);
+    if (scenario === "caller-agent-shared-limit") return _sharedLimitChild(b, cSrv, cBase);
+    if (scenario === "caller-agent-proxy") return _proxyAgentChild(b, cSrv, cBase);
     return _callerAgentChild(b, scenario, cSrv, cBase);
   }
   var srv = await _tlsServer(chain, "127.0.0.1");
@@ -467,6 +534,27 @@ async function testCallerAgentUntrustedOriginKeepsOneConnectionPerRequest() {
         "through a caller's agent", r.connections >= REQUESTS, JSON.stringify(r));
 }
 
+async function testCallerAgentLimitCoversRequestsMadeOutsideTheClient() {
+  var run = await _runChild("caller-agent-shared-limit");
+  var r = run.result;
+  check("caller-agent limit: the child reports a result", r !== null, run.stderr);
+  if (r === null) return;
+  check("caller-agent limit: an agent with maxSockets 1 opens one connection at a time to an untrusted origin " +
+        "when b.httpClient and https.request share it", r.connectionsWhileHeld === 1, JSON.stringify(r));
+  check("caller-agent limit: both requests are answered", r.body === "first-last" && r.connections === 2,
+        JSON.stringify(r));
+}
+
+async function testProxyAgentPassedByCallerIsNotPooled() {
+  var run = await _runChild("caller-agent-proxy");
+  var r = run.result;
+  check("proxy agent: the child reports a result", r !== null, run.stderr);
+  if (r === null) return;
+  check("proxy agent: every request is answered through the proxy", r.proxied === true && _answered(r), JSON.stringify(r));
+  check("proxy agent: a b.network.proxy agent passed in opts.agent opens one tunnel per request to a trusted origin",
+        r.tunnels === REQUESTS && r.idle === 0, JSON.stringify(r));
+}
+
 async function testCallerAgentStopsPoolingWhenOriginRemoved() {
   var run = await _runChild("caller-agent-untrust");
   var r = run.result;
@@ -593,6 +681,7 @@ var TESTS = [testTrustedOriginsValidatedAtConfigTime, testSingleFamilyResumesSes
              testDualStackFallbackResumesSessions, testTrustedOriginPoolsConnections,
              testUntrustedOriginKeepsOneConnectionPerRequest, testOperatorAgentSessionCacheKeepsOtherSessions,
              testCallerAgentPoolsTrustedOrigin, testCallerAgentUntrustedOriginKeepsOneConnectionPerRequest,
+             testCallerAgentLimitCoversRequestsMadeOutsideTheClient, testProxyAgentPassedByCallerIsNotPooled,
              testCallerAgentStopsPoolingWhenOriginRemoved, testUntrustClosesPooledConnection,
              testInflightSurvivesTrustChange, testInflightSurvivesPoolOptionChange,
              testInflightH2SurvivesPoolOptionChange, testH2SessionDroppedMidStreamIsTruncation,

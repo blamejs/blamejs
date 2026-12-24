@@ -706,14 +706,7 @@ function _req(port, opts) {
         resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") });
       });
     });
-    r.on("error", function (e) {
-      // A body-cap overflow on the streamed path destroys the request
-      // socket (safeBuffer.collectStream tears the stream down on
-      // overflow), so the peer sees a reset rather than a clean status.
-      // Surface it as a sentinel the caller can treat as "refused".
-      if (opts.tolerateReset) { resolve({ status: 0, reset: true, headers: {}, body: "" }); return; }
-      reject(e);
-    });
+    r.on("error", reject);
     if (opts.body !== undefined && opts.body !== null) r.write(opts.body);
     r.end();
   });
@@ -1072,17 +1065,15 @@ async function testReadBody() {
       (await _req(s.port, { method: "PROPFIND", path: "/caldav/alice/cal1/", headers: _as("alice", { depth: "1", "x-test-body": "obj" }) })).status === 400);
   } finally { await _close(s); }
 
-  // tiny cap: pre-parsed oversize Buffer / string → reject → 500 ; streamed oversize → 500
+  // tiny cap: an oversized body is 413, already read or streamed
   var sCap = await _mkServer({ storage: _storage(), maxRequestBodyBytes: C.BYTES.bytes(16) });
   try {
-    check("pre-parsed Buffer over cap → 500",
-      (await _req(sCap.port, { method: "PROPFIND", path: "/caldav/alice/", headers: _as("alice", { depth: "0", "x-test-body": "bigbuf" }) })).status === 500);
-    check("pre-parsed string over cap → 500",
-      (await _req(sCap.port, { method: "PROPFIND", path: "/caldav/alice/", headers: _as("alice", { depth: "0", "x-test-body": "bigstr" }) })).status === 500);
-    // Streamed overflow tears down the request socket, so the peer sees
-    // either a 500 (if the refusal races ahead of the destroy) or a reset.
-    var streamed = await _req(sCap.port, { method: "PROPFIND", path: "/caldav/alice/", headers: _as("alice", { depth: "0" }), body: new Array(200).join("x"), tolerateReset: true });
-    check("streamed body over cap → refused (500 or reset)", streamed.status === 500 || streamed.reset === true);
+    check("pre-parsed Buffer over cap → 413",
+      (await _req(sCap.port, { method: "PROPFIND", path: "/caldav/alice/", headers: _as("alice", { depth: "0", "x-test-body": "bigbuf" }) })).status === 413);
+    check("pre-parsed string over cap → 413",
+      (await _req(sCap.port, { method: "PROPFIND", path: "/caldav/alice/", headers: _as("alice", { depth: "0", "x-test-body": "bigstr" }) })).status === 413);
+    var streamed = await _req(sCap.port, { method: "PROPFIND", path: "/caldav/alice/", headers: _as("alice", { depth: "0" }), body: new Array(200).join("x") });
+    check("streamed body over cap → 413", streamed.status === 413, String(streamed.status));
   } finally { await _close(sCap); }
 }
 

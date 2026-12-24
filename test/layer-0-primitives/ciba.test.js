@@ -103,7 +103,7 @@ async function _withIdp(fn) {
       if (holder.discoveryOmit === "token")       delete doc.token_endpoint;
       _json(res, 200, doc); return;
     }
-    if (u.pathname === "/jwks") { _json(res, 200, { keys: [_signer.jwk] }); return; }
+    if (u.pathname === "/jwks") { _json(res, 200, { keys: [_signer.jwk].concat(holder.extraJwks || []) }); return; }
     if (u.pathname === "/bc-auth") {
       _readBody(req, function (body) {
         holder.bcAuthBodies.push(body);
@@ -350,7 +350,7 @@ async function _runClientAuthModes() {
           jwtBody.get("client_id") === CLIENT_ID);
 
     holder.onToken = function (body, res) {
-      var s = JSON.stringify({ access_token: "jwt-at", token_type: "Bearer" });
+      var s = JSON.stringify({ access_token: "jwt-at", token_type: "Bearer", id_token: _mintIdToken(issuer, "req-jwt") });
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(s) });
       res.end(s);
     };
@@ -359,7 +359,7 @@ async function _runClientAuthModes() {
     check("pollToken(jwt): client_assertion set + minimal token response nulls absent fields",
           jwtPollBody.get("client_assertion") === "header.body.sig" &&
           jwtTok.accessToken === "jwt-at" && jwtTok.refreshToken === null &&
-          jwtTok.scope === null && jwtTok.expiresIn === null && jwtTok.idToken === null);
+          jwtTok.scope === null && jwtTok.expiresIn === null && jwtTok.claims.claims.sub === "user-cov");
     check("startAuthentication(jwt): assertion payload carries iss/sub/aud/jti",
           assertions.length >= 1 && assertions[0].iss === CLIENT_ID &&
           assertions[0].sub === CLIENT_ID && typeof assertions[0].jti === "string");
@@ -380,7 +380,7 @@ async function _runClientAuthModes() {
     check("startAuthentication(mtls): client_id set, no client_assertion",
           mtlsBody.get("client_id") === CLIENT_ID && mtlsBody.get("client_assertion") === null);
     holder.onToken = function (body, res) {
-      var s = JSON.stringify({ access_token: "mtls-at" });
+      var s = JSON.stringify({ access_token: "mtls-at", id_token: _mintIdToken(issuer, "req-mtls") });
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(s) });
       res.end(s);
     };
@@ -518,7 +518,7 @@ async function _runDiscovery() {
           holder.bcAuthBodies.length === 1);
     // pollToken on the same client resolves the token endpoint via discovery.
     holder.onToken = function (body, res) {
-      var s = JSON.stringify({ access_token: "disc-at", token_type: "Bearer" });
+      var s = JSON.stringify({ access_token: "disc-at", token_type: "Bearer", id_token: _mintIdToken(issuer, "req-disc") });
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(s) });
       res.end(s);
     };
@@ -751,7 +751,8 @@ async function _runParseNotificationErrors() {
     // A JSON *string* body is parsed then surfaced (middleware-parsed shape).
     var info = await ciba.parseNotification(
       { headers: { authorization: "Bearer " + CNT } },
-      { body: JSON.stringify({ auth_req_id: "req-strbody", access_token: "str-at" }) });
+      { body: JSON.stringify({ auth_req_id: "req-strbody", access_token: "str-at",
+        id_token: _mintIdToken(issuer, "req-strbody") }) });
     check("parseNotification: JSON string body parsed + surfaced",
           info && info.authReqId === "req-strbody" && info.accessToken === "str-at");
 
@@ -760,12 +761,12 @@ async function _runParseNotificationErrors() {
     // with the correct token must authenticate, not be refused as missing.
     var lowerScheme = await ciba.parseNotification(
       { headers: { authorization: "bearer " + CNT } },
-      { body: { auth_req_id: "req-lower" } });
+      { body: { auth_req_id: "req-lower", access_token: "at", id_token: _mintIdToken(issuer, "req-lower") } });
     check("parseNotification: lowercase 'bearer' scheme authenticates (RFC 9110 §11 case-insensitive)",
           lowerScheme && lowerScheme.authReqId === "req-lower");
     var mixedScheme = await ciba.parseNotification(
       { headers: { authorization: "BeArEr " + CNT } },
-      { body: { auth_req_id: "req-mixed" } });
+      { body: { auth_req_id: "req-mixed", access_token: "at", id_token: _mintIdToken(issuer, "req-mixed") } });
     check("parseNotification: mixed-case 'BeArEr' scheme authenticates",
           mixedScheme && mixedScheme.authReqId === "req-mixed");
 
@@ -774,7 +775,7 @@ async function _runParseNotificationErrors() {
     try {
       await ciba.parseNotification(
         { headers: { authorization: "Bearer " + CNT } },
-        { body: { auth_req_id: "req-p", id_token: _mintIdToken(issuer, "req-p", _rogue) } });
+        { body: { auth_req_id: "req-p", access_token: "at", id_token: _mintIdToken(issuer, "req-p", _rogue) } });
     } catch (e) { forged = e; }
     check("parseNotification: forged pushed id_token refused (bearer authenticates caller, not token)",
           forged && forged.code === "auth-ciba/id-token-invalid");
@@ -829,15 +830,16 @@ async function _runOptionDefaults() {
     check("pollToken: no-argument call refused (no authReqId)",
           noArgsPoll && noArgsPoll.code === "auth-ciba/no-auth-req-id");
 
-    // A token response with NO access_token → accessToken defaults to null.
+    // A token response with NO access_token is refused.
     holder.onToken = function (body, res) {
       var s = JSON.stringify({ refresh_token: "rt-only" });
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(s) });
       res.end(s);
     };
-    var noAt = await defCiba.pollToken({ authReqId: "req-noat" });
-    check("pollToken: absent access_token defaults to null (refresh_token surfaced)",
-          noAt.accessToken === null && noAt.refreshToken === "rt-only");
+    var noAt = null;
+    try { await defCiba.pollToken({ authReqId: "req-noat" }); } catch (e) { noAt = e; }
+    check("pollToken: a response carrying only a refresh_token is refused",
+          noAt && noAt.code === "auth-ciba/no-access-token");
   });
 }
 
@@ -982,7 +984,202 @@ async function _runOptionsBagCannotDowngradeScheme() {
   check("ciba: an https options-bag url still dials", ticket.authReqId === "leaked" && reached.length === 1);
 }
 
+// CIBA Core 10.1.1 and 10.3.1: a successful poll response and a successful
+// push payload both carry an id_token.
+async function _runTokensRequired() {
+  await _withIdp(async function (issuer, holder) {
+    function answer(body) {
+      holder.onToken = function (_body, res) {
+        var s = JSON.stringify(body);
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(s) });
+        res.end(s);
+      };
+    }
+    function push(ciba, body) {
+      return ciba.parseNotification({ headers: { authorization: "Bearer " + CNT } },
+        { body: Object.assign({ auth_req_id: "r" }, body) });
+    }
+    async function codeOf(fn) {
+      try { await fn(); return "NO-THROW"; } catch (e) { return e.code || ("uncoded: " + e.message); }
+    }
+    var poll = _pollClient(issuer), pushed = _pushClient(issuer);
+    var got;
+    var absent = [undefined, null, "", 0, false];
+    for (var i = 0; i < absent.length; i += 1) {
+      var shown = JSON.stringify(absent[i]);
+      answer({ access_token: "at", id_token: absent[i] });
+      got = await codeOf(function () { return poll.pollToken({ authReqId: "r" }); });
+      check("pollToken: id_token " + shown + " -> no-id-token", got === "auth-ciba/no-id-token", got);
+      got = await codeOf(function () { return push(pushed, { access_token: "at", id_token: absent[i] }); });
+      check("parseNotification(push): id_token " + shown + " -> no-id-token", got === "auth-ciba/no-id-token", got);
+    }
+    var idToken = _mintIdToken(issuer, "r");
+    var noAccess = [undefined, null, "", 7];
+    for (var j = 0; j < noAccess.length; j += 1) {
+      var label = JSON.stringify(noAccess[j]);
+      answer({ access_token: noAccess[j], id_token: idToken });
+      got = await codeOf(function () { return poll.pollToken({ authReqId: "r" }); });
+      check("pollToken: access_token " + label + " -> no-access-token", got === "auth-ciba/no-access-token", got);
+      got = await codeOf(function () { return push(pushed, { access_token: noAccess[j], id_token: idToken }); });
+      check("parseNotification(push): access_token " + label + " -> no-access-token", got === "auth-ciba/no-access-token", got);
+    }
+    answer(null);
+    got = await codeOf(function () { return poll.pollToken({ authReqId: "r" }); });
+    check("pollToken: a null token response -> no-access-token", got === "auth-ciba/no-access-token", got);
+
+    var pollOut = _pollClient(issuer, { requireIdToken: false });
+    answer({ access_token: "at" });
+    var opted = await pollOut.pollToken({ authReqId: "r" });
+    check("pollToken: requireIdToken: false accepts a response without id_token",
+      opted.accessToken === "at" && opted.idToken === null && opted.claims === null);
+    answer({ access_token: "at", id_token: _mintIdToken(issuer, "other") });
+    got = await codeOf(function () { return pollOut.pollToken({ authReqId: "r" }); });
+    check("pollToken: requireIdToken: false still binds an id_token that is present",
+      got === "auth-ciba/id-token-authreqid-mismatch", got);
+    var pushOut = b.auth.ciba.client.create({ issuer: issuer, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET,
+      deliveryMode: "push", clientNotificationToken: CNT, allowHttp: true, allowInternal: true, requireIdToken: false });
+    got = await codeOf(function () { return push(pushOut, { access_token: "at" }); });
+    check("parseNotification(push): requireIdToken: false accepts a payload without id_token", got === "NO-THROW", got);
+
+    var denied = await push(pushed, { error: "access_denied", error_description: "user said no" });
+    check("parseNotification(push): an error payload resolves without tokens",
+      denied.authReqId === "r" && denied.accessToken === null && denied.raw.error === "access_denied");
+    got = await codeOf(function () { return push(pushed, { error: "", access_token: "at" }); });
+    check("parseNotification(push): an empty error member does not excuse the id_token", got === "auth-ciba/no-id-token", got);
+    for (var mixed of [{ access_token: "at" }, { refresh_token: "rt" }, { id_token: "x" }, { access_token: "at", refresh_token: "rt" }]) {
+      for (var receiver of [pushed, pushOut]) {
+        got = await codeOf(function () { return push(receiver, Object.assign({ error: "access_denied" }, mixed)); });
+        check("parseNotification(push): an error beside " + Object.keys(mixed).join(" and ") + " is refused",
+          got === "auth-ciba/bad-notification-body", got);
+      }
+    }
+
+    var bad = ["false", 0, {}];
+    for (var k = 0; k < bad.length; k += 1) {
+      got = await codeOf(function () { return _pollClient(issuer, { requireIdToken: bad[k] }); });
+      check("create: requireIdToken " + JSON.stringify(bad[k]) + " -> bad-opt", got === "auth-ciba/bad-opt", got);
+    }
+  });
+}
+
+// acceptedAlgorithms reaches the id_token check of both delivery paths, and
+// create() refuses a list the client cannot honor.
+async function _runAcceptedAlgorithms() {
+  await _withIdp(async function (issuer, holder) {
+    var ed = nodeCrypto.generateKeyPairSync("ed25519");
+    var jwk = Object.assign(ed.publicKey.export({ format: "jwk" }), { kid: "ed-" + KID, use: "sig" });
+    var now = Math.floor(Date.now() / 1000);
+    var input = _b64url(JSON.stringify({ alg: "EdDSA", kid: jwk.kid, typ: "JWT" })) + "." +
+      _b64url(JSON.stringify({ iss: issuer, aud: CLIENT_ID, sub: "user-ed", iat: now, exp: now + 3600,
+        "urn:openid:params:jwt:claim:auth_req_id": "r" }));
+    var edToken = input + "." + _b64url(nodeCrypto.sign(null, Buffer.from(input), ed.privateKey));
+    holder.extraJwks = [jwk];
+    async function codeOf(fn) {
+      try { await fn(); return "NO-THROW"; } catch (e) { return e.code || ("uncoded: " + e.message); }
+    }
+    function serve(idToken) {
+      holder.onToken = function (_body, res) {
+        var s = JSON.stringify({ access_token: "at", id_token: idToken });
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(s) });
+        res.end(s);
+      };
+    }
+    function push(ciba, idToken) {
+      return ciba.parseNotification({ headers: { authorization: "Bearer " + CNT } },
+        { body: { auth_req_id: "r", access_token: "at", id_token: idToken } });
+    }
+    var pushOpts = { deliveryMode: "push", clientNotificationToken: CNT };
+    var listed = { acceptedAlgorithms: ["EdDSA"] };
+    var claims = null;
+
+    serve(edToken);
+    var got = await codeOf(async function () {
+      claims = (await _pollClient(issuer, listed).pollToken({ authReqId: "r" })).claims.claims;
+    });
+    check("pollToken: a listed EdDSA id_token verifies", got === "NO-THROW" && claims.sub === "user-ed", got);
+    got = await codeOf(async function () {
+      claims = (await push(_pollClient(issuer, Object.assign({}, pushOpts, listed)), edToken)).claims.claims;
+    });
+    check("parseNotification(push): a listed EdDSA id_token verifies", got === "NO-THROW" && claims.sub === "user-ed", got);
+
+    got = await codeOf(function () { return _pollClient(issuer).pollToken({ authReqId: "r" }); });
+    check("pollToken: EdDSA is refused by the default list", got === "auth-ciba/id-token-invalid", got);
+    serve(_mintIdToken(issuer, "r"));
+    got = await codeOf(function () { return _pollClient(issuer, listed).pollToken({ authReqId: "r" }); });
+    check("pollToken: an algorithm outside the list is refused", got === "auth-ciba/id-token-invalid", got);
+
+    var bad = [["EdDSA", "auth-oauth/bad-opt"], [[], "auth-oauth/bad-opt"], [["HS256"], "auth-oauth/unsupported-alg"]];
+    for (var i = 0; i < bad.length; i += 1) {
+      got = await codeOf(function () { return _pollClient(issuer, { acceptedAlgorithms: bad[i][0] }); });
+      check("create: acceptedAlgorithms " + JSON.stringify(bad[i][0]) + " -> " + bad[i][1], got === bad[i][1], got);
+    }
+  });
+}
+
+// The http options apply separately to redirect URIs and to endpoints, and an
+// https issuer cannot name an http endpoint in its discovery document.
+async function _runHttpPolicy() {
+  function client(extra, discovered) {
+    var sent = [];
+    var issuer = (extra && extra.issuer) || "https://idp.example";
+    var stub = { request: function (req) {
+      var isDiscovery = req.url.indexOf("/.well-known/") !== -1;
+      if (!isDiscovery) sent.push(req.url);
+      var body = isDiscovery ? Object.assign({ issuer: issuer }, discovered)
+        : { auth_req_id: "r", access_token: "at" };
+      return Promise.resolve({ statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify(body), "utf8") });
+    } };
+    return { sent: sent, ciba: b.auth.ciba.client.create(Object.assign({ issuer: issuer, clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET, requireIdToken: false, http: { client: stub } }, extra)) };
+  }
+  async function codeOf(fn) {
+    try { await fn(); return "NO-THROW"; } catch (e) { return e.code || ("uncoded: " + e.message); }
+  }
+  function start(c) { return function () { return c.ciba.startAuthentication({ loginHint: "a" }); }; }
+  function poll(c) { return function () { return c.ciba.pollToken({ authReqId: "r" }); }; }
+  var got;
+  var httpDoc = { backchannel_authentication_endpoint: "http://evil.example/bc", token_endpoint: "http://evil.example/t" };
+  var flags = [undefined, true];
+  for (var i = 0; i < flags.length; i += 1) {
+    var c = client({ allowHttp: flags[i] }, httpDoc);
+    got = await codeOf(start(c));
+    check("ciba allowHttp " + flags[i] + ": an https issuer discovering an http backchannel endpoint -> insecure-url",
+      got === "auth-oauth/insecure-url", got);
+    got = await codeOf(poll(c));
+    check("ciba allowHttp " + flags[i] + ": an https issuer discovering an http token endpoint -> insecure-url",
+      got === "auth-oauth/insecure-url", got);
+    check("ciba: neither refused endpoint received a request", c.sent.length === 0, c.sent);
+  }
+  got = await codeOf(function () { return client({ issuer: "http://idp.lan", allowHttpRedirectUri: true }); });
+  check("ciba: allowHttpRedirectUri does not admit an http issuer", got === "auth-oauth/insecure-url", got);
+  var lan = client({ issuer: "http://idp.lan", allowHttpEndpoints: true },
+    { backchannel_authentication_endpoint: "http://idp.lan/bc", token_endpoint: "http://idp.lan/t" });
+  got = await codeOf(start(lan));
+  check("ciba: allowHttpEndpoints alone admits an http issuer and its endpoints",
+    got === "NO-THROW" && lan.sent[0] === "http://idp.lan/bc", got);
+  got = await codeOf(function () { return client({ redirectUri: "http://192.168.1.20/cb", allowHttpEndpoints: true }); });
+  check("ciba: allowHttpEndpoints does not admit an http redirectUri", got === "auth-oauth/insecure-url", got);
+  got = await codeOf(function () { return client({ redirectUri: "http://192.168.1.20/cb", allowHttpRedirectUri: true }); });
+  check("ciba: allowHttpRedirectUri admits an http redirectUri", got === "NO-THROW", got);
+  var off = client({ allowHttp: true, allowHttpEndpoints: false, tokenEndpoint: "http://idp.example/t" });
+  got = await codeOf(poll(off));
+  check("ciba: allowHttpEndpoints: false overrides allowHttp: true",
+    got === "auth-oauth/insecure-url" && off.sent.length === 0, got);
+  var names = ["allowHttp", "allowHttpRedirectUri", "allowHttpEndpoints"];
+  for (var n = 0; n < names.length; n += 1) {
+    got = await codeOf(function () { return client(Object.fromEntries([[names[n], "false"]])); });
+    check("ciba create: " + names[n] + " \"false\" -> bad-opt", got === "auth-ciba/bad-opt", got);
+  }
+  for (var override of ["allowHttpRedirectUri", "allowHttpEndpoints"]) {
+    got = await codeOf(function () { return client(Object.assign({ allowHttp: true }, Object.fromEntries([[override, null]]))); });
+    check("ciba create: " + override + " null does not inherit allowHttp", got === "auth-ciba/bad-opt", got);
+  }
+}
+
 async function _runTests() {
+  await _runTokensRequired();
+  await _runAcceptedAlgorithms();
+  await _runHttpPolicy();
   await _runOptionsBagCannotDowngradeScheme();
   await _runInjectedHttpClient();
   await _runHttpClientOptsReachInnerClient();

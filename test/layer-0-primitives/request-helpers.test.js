@@ -174,6 +174,18 @@ function testParseQualityListQuoteAware() {
         ranked[0].value === "br" && ranked[1].value === "gzip" && ranked[2].q === 0);
   check("parseQualityList: missing q defaults to 1",
         rh.parseQualityList("en")[0].q === 1);
+
+  // The most specific range that matches decides, whatever its q is.
+  [
+    [undefined, 1], ["", 1], ["application/json", 1], ["Application/JSON;q=0.4", 0.4],
+    ["*/*", 1], ["application/*;q=0.3, */*;q=0.9", 0.3], ["application/json;q=0, */*;q=1", 0],
+    ["*/*;q=1, application/json;q=0", 0], ["application/json;q=0.2, application/*", 0.2],
+    ["application/*;q=0, */*", 0], ["text/html", 0], ["application/json;q=0, application/json;q=0.5", 0.5],
+    ["text/*, text/html", 0],
+  ].forEach(function (row) {
+    var got = rh.mediaTypeQuality(row[0], "application/json");
+    check("mediaTypeQuality: application/json in " + JSON.stringify(row[0]) + " is " + row[1], got === row[1], got);
+  });
 }
 
 function testSafeHeadersDistinct() {

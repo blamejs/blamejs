@@ -9,6 +9,7 @@
     "erase",
     "file-type",
     "help",
+    "mcp",
     "migrate",
     "mtls",
     "password",
@@ -209,6 +210,12 @@
         "run"
       ],
       "flags": []
+    },
+    "mcp": {
+      "subcommands": [
+        "serve"
+      ],
+      "flags": []
     }
   },
   "readme": [
@@ -221,6 +228,7 @@
     "erase",
     "file-type",
     "help",
+    "mcp",
     "migrate",
     "mtls",
     "password",
@@ -238,6 +246,7 @@
     "backup:inspect",
     "config-drift:inspect",
     "file-type:detect",
+    "mcp:serve",
     "migrate:up",
     "mtls:status",
     "password:check",

@@ -13,20 +13,21 @@
 # use this image — they invoke jazzer.js directly on ubuntu-latest (the CFLite
 # build_fuzzers wrapper is broken for JS as of 2026; see cflite_pr.yml).
 #
-# NOTE — the upstream path is currently LATENT and cannot execute targets: the
-# base-builder-javascript image ships Node 20 + GLIBC 2.31, but blamejs needs
-# Node 22+ (node:sqlite; engine floor 26.13.1) and @jazzer.js/core needs GLIBC 2.38.
-# build.sh is correct and forward-compatible — it re-engages unchanged once
-# OSS-Fuzz ships a Node 26 / Ubuntu 24.04 base-builder-javascript. Do NOT downgrade
-# @jazzer.js/core to "fix" this: the Node-20 floor blocks blamejs regardless, and a
-# downgrade only risks the working CI (which runs Node 26 on ubuntu-latest).
+# NOTE: the upstream path cannot execute targets yet. The
+# base-builder-javascript image pinned below is Ubuntu 24.04 with GLIBC 2.39,
+# which meets the GLIBC 2.38 that @jazzer.js/core needs, but it ships Node
+# 20.20.2. That Node has no node:sqlite, and the engine floor is 26.15.1. The
+# Node version is the only remaining blocker, and build.sh needs no change once
+# OSS-Fuzz ships a base-builder-javascript with Node 26.15.1 or later. Do NOT
+# downgrade @jazzer.js/core: that does not change the image's Node version, and
+# the CI fuzz jobs run the pinned version on Node 26.
 #
 # The base is digest-pinned for a reproducible CI fuzz toolchain. Dependabot
 # bumps it via the docker ecosystem entry for /.clusterfuzzlite, and that bump
 # touches this file alone, so `node scripts/pin-all.js --fix` mirrors the digest
 # into oss-fuzz/projects/blamejs/Dockerfile. Both builds must run the same base;
 # codebase-patterns fails when the two files disagree.
-FROM gcr.io/oss-fuzz-base/base-builder-javascript@sha256:fff2fe5f532ffcd3fcea7c54cc1db18951b364b64aa37c415348ce8ba17cde34
+FROM gcr.io/oss-fuzz-base/base-builder-javascript@sha256:f1e14fd9815b4541baa763514d56d1ef153c649e99452ae6b451b9ec229c82fc
 
 # Copy the framework source. ClusterFuzzLite mounts the repo at
 # $SRC/blamejs, so we COPY everything (including fuzz/) into one

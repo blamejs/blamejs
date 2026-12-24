@@ -257,6 +257,30 @@ async function testJsonMalformed400() {
   check("malformed JSON carries json-malformed code", _bodyJson(rv).code === "body-parser/json-malformed");
 }
 
+// JSON is UTF-8. Bytes that are not are refused, because decoding them would
+// hand the handler a different string from the one that was sent.
+async function testJsonNotUtf8() {
+  function bytes() { return Buffer.concat([Buffer.from('{"a":"'), Buffer.from([0xC3, 0x28]), Buffer.from('"}')]); }
+  function headers(buf) { return { "content-type": "application/json", "content-length": String(buf.length) }; }
+  for (var charset of [undefined, "utf-8", "utf8", "UTF-8"]) {
+    var json = charset === undefined ? {} : { charset: charset };
+    var rv = await _run({ json: json }, _bodyReq("POST", headers(bytes()), bytes()));
+    check("JSON that is not UTF-8 is refused (charset " + charset + ")", rv.nexted === false && rv.status === 400 &&
+      _bodyJson(rv).code === "body-parser/json-malformed");
+    var code = null;
+    try { await b.parsers.json(_bodyReq("POST", headers(bytes()), bytes()), json); }
+    catch (e) { code = e.code; }
+    check("parsers.json: JSON that is not UTF-8 is refused (charset " + charset + ")", code === "body-parser/json-malformed", code);
+  }
+  var latin = _bodyReq("POST", headers(bytes()), bytes());
+  var kept = await _run({ json: { charset: "latin1" } }, latin);
+  check("JSON under another configured charset is decoded with it", kept.nexted === true && latin.body.a === "\u00c3(");
+  var good = Buffer.from('{"a":"\u00e9\ufffd"}', "utf8");
+  var req = _bodyReq("POST", headers(good), good);
+  var ok = await _run({ json: {} }, req);
+  check("JSON holding a real U+FFFD passes", ok.nexted === true && req.body.a === "\u00e9\ufffd");
+}
+
 async function testJsonParseHookThrow400() {
   var req = _bodyReq("POST", { "content-type": "application/json", "content-length": "2" }, "{}");
   var rv  = await _run({ json: { parseHook: function () { throw new Error("nope"); } } }, req);
@@ -383,6 +407,16 @@ async function testMultipartDiskHappyPath() {
   var req = _bodyReq("POST", _mpHeaders(bd, { "content-length": String(body.length) }), body);
   var tmpDir = path.join(TMP_ROOT, "disk1");
   var rv  = await _run({ multipart: { tmpDir: tmpDir } }, req);
+  var paused = new (require("node:stream").PassThrough)();
+  paused.method = "POST";
+  paused.headers = _mpHeaders(bd, { "content-length": String(body.length) });
+  paused.pause();
+  paused.end(body);
+  var pausedDone = false;
+  _run({ multipart: { storage: "memory" } }, paused).then(function () { pausedDone = true; });
+  await helpers.waitUntil(function () { return pausedDone; },
+    { timeoutMs: 5000, label: "multipart: a request that was paused is parsed" });
+  check("multipart: a request that was paused is parsed", paused.body && paused.body.title === "hello world");
   check("multipart disk: text field lands on req.body", rv.nexted === true && req.body && req.body.title === "hello world");
   check("multipart disk: file lands on req.files with path + hash + size",
         Array.isArray(req.files) && req.files.length === 1 &&
@@ -1117,6 +1151,7 @@ async function run() {
     await testJsonStrictRejectsScalar();
     await testJsonNonStrictScalar();
     await testJsonMalformed400();
+    await testJsonNotUtf8();
     await testJsonParseHookThrow400();
 
     // urlencoded adversarial

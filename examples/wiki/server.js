@@ -15,7 +15,10 @@
  *   WIKI_SITE_URL                       canonical public URL of this deploy
  *                                       (default https://blamejs.com) — used for
  *                                       canonical links, Open Graph, sitemap.xml,
- *                                       and robots.txt
+ *                                       and robots.txt. When it is set, /api/mcp
+ *                                       answers 403 to a browser request from any
+ *                                       other origin. The process does not start
+ *                                       when the value is not an http(s) URL
  *   WIKI_ADMIN_EMAIL                    admin user email (default admin@blamejs.com)
  *   WIKI_ADMIN_PASSWORD                 admin password — required ≥ 8 chars; a random
  *                                       dev password is generated and printed if unset
@@ -57,7 +60,8 @@ var log = b.log.create({ base: { service: "wiki" } });
 
 var DATA_DIR       = b.safeEnv.readVar("WIKI_DATA_DIR")     || path.join(__dirname, "data");
 var PORT           = b.safeEnv.readVar("WIKI_PORT", { type: "number", default: b.constants.BYTES.bytes(3008) });
-var SITE_URL       = (b.safeEnv.readVar("WIKI_SITE_URL")    || "https://blamejs.com").replace(/\/+$/, "");
+var SITE_URL_GIVEN = b.safeEnv.readVar("WIKI_SITE_URL")     || null;
+var SITE_URL       = (SITE_URL_GIVEN || "").replace(/\/+$/, "") || SITE_URL_GIVEN;
 // Default bind: 0.0.0.0 so a containerized wiki accepts connections
 // from the Docker port-forward and reverse proxies on the same host
 // network. Operators with a stricter posture (e.g. listening only on
@@ -121,7 +125,10 @@ function _terminate(code, reason, err) {
     log.info("shutting down");
     built.scheduler.stop().catch(function () {});
     built.app.shutdown().then(
-      function ()  { _terminate(0, "shutdown complete"); },
+      function (result) {
+        if (result.ok) _terminate(0, "shutdown complete");
+        else _terminate(1, "shutdown incomplete");
+      },
       function (e) { _terminate(1, "shutdown error", e); }
     );
   }

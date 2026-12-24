@@ -30,8 +30,8 @@
 # It then runs the framework's Node and OpenSSL patch-floor check inside the
 # built image and fails the release when either is too old. A local
 # `docker build` with no build-args uses the pinned digests below.
-ARG BASE_DEPS=cgr.dev/chainguard/node:latest-dev@sha256:cd993dc8ec644f8f35e8356f6b442e807cdc5e42f303da5ce19a55d7cf660b51
-ARG BASE_RUNTIME=cgr.dev/chainguard/node:latest@sha256:3fb5318a58807dec0f2ece547efbe8d62c67b7b2fd91a16795b98651d6385dbe
+ARG BASE_DEPS=cgr.dev/chainguard/node:latest-dev@sha256:6d1871318cfdb895583da8a0dd64d3453719f3d102d665f9d7928f61c0b5b735
+ARG BASE_RUNTIME=cgr.dev/chainguard/node:latest@sha256:9be8f1228797c783f2f6ea80692b3bb9897eb6872cedda432fa2fc3af5c9c962
 
 FROM ${BASE_DEPS} AS deps
 WORKDIR /home/node

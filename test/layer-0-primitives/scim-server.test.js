@@ -949,12 +949,35 @@ async function _runBulkBodyShapeTests() {
   check("bulk body: oversize stream → 413",       over.res._sc() === 413);
   check("bulk body: oversize stream → tooLarge",  JSON.parse(over.res._body()).scimType === "tooLarge");
 
-  // A body that fails to PARSE (not a size overflow) is re-thrown and
-  // surfaces as a generic 500 through the middleware .catch — distinct
-  // from the tooLarge path.
+  // RFC 7644 section 3.12: a body that is not JSON is 400 invalidSyntax.
   var badJsonMw = b.middleware.scimServer({ basePath: "/scim/v2", users: _mkUsers(), bulk: { maxOperations: 5 } });
-  var badJson = await _drive(badJsonMw, { method: "POST", url: "/scim/v2/Bulk", headers: {}, body: Buffer.from("{ not valid json") });
-  check("bulk body: unparseable JSON → 500", badJson.res._sc() === 500);
+  for (var url of ["/scim/v2/Bulk", "/scim/v2/Users"]) {
+    for (var streamed of [false, true]) {
+      var badJson = await _drive(badJsonMw, streamed ? _streamReq("POST", url, "{ not valid json")
+        : { method: "POST", url: url, headers: {}, body: Buffer.from("{ not valid json") });
+      check("body: unparseable JSON to " + url + (streamed ? ", streamed" : ", already read") + " → 400 invalidSyntax",
+        badJson.res._sc() === 400 && JSON.parse(badJson.res._body()).scimType === "invalidSyntax", badJson.res._body());
+    }
+  }
+
+  // A body another parser already read is held to the same limit.
+  var overBuf = await _drive(tinyMw, { method: "POST", url: "/scim/v2/Bulk", headers: {}, body: Buffer.from(bulkJson) });
+  check("bulk body: oversize Buffer → 413 tooLarge",
+    overBuf.res._sc() === 413 && JSON.parse(overBuf.res._body()).scimType === "tooLarge", overBuf.res._body());
+  var overUser = await _drive(tinyMw, { method: "POST", url: "/scim/v2/Users", headers: {},
+    body: Buffer.from(JSON.stringify({ schemas: [SCIM_USER], userName: "a".repeat(1100000) })) });
+  check("body: oversize Buffer to /Users → 413 tooLarge",
+    overUser.res._sc() === 413 && JSON.parse(overUser.res._body()).scimType === "tooLarge", overUser.res._body());
+
+  // An adapter that rejects with something other than an Error still answers.
+  var odd = [undefined, null, "text"];
+  for (var i = 0; i < odd.length; i += 1) {
+    var users = _mkUsers();
+    users.read = function () { return Promise.reject(odd[i]); };
+    var oddMw = b.middleware.scimServer({ basePath: "/scim/v2", users: users });
+    var answered = await _drive(oddMw, { method: "GET", url: "/scim/v2/Users/u-1", headers: {} });
+    check("adapter rejecting with " + JSON.stringify(odd[i]) + " → 500", answered.res._sc() === 500);
+  }
 }
 
 module.exports = { run: run };

@@ -1056,6 +1056,29 @@ async function testMtaStsFetchHttpThrowIsOpportunisticNull() {
   check("mtaSts.fetch: httpClient throw → opportunistic null", rv === null);
 }
 
+// RFC 8461 §3.3: a failed policy request is repeated after five minutes or more.
+async function testMtaStsFailedFetchIsRepeatedAfterFiveMinutes() {
+  var requests = 0;
+  function _fetch() {
+    return b.network.smtp.mtaSts.fetch("recovers.example", {
+      dnsLookup:  async function () { return [["v=STSv1; id=REC01"]]; },
+      httpClient: { request: async function () {
+        requests += 1;
+        if (requests === 1) throw new Error("HTTP 500");
+        return { statusCode: 200, headers: {}, body: Buffer.from(_STS_ENFORCE) };
+      } },
+    });
+  }
+  var first = await _fetch();
+  var soon = await _atClockOffset(C.TIME.minutes(4), _fetch);
+  var requestsSoon = requests;
+  var later = await _atClockOffset(C.TIME.minutes(6), _fetch);
+  check("mtaSts.fetch: a failed policy request is not repeated within five minutes",
+    first === null && soon === null && requestsSoon === 1, requestsSoon);
+  check("mtaSts.fetch: a failed policy request is repeated after five minutes",
+    later !== null && later.mode === "enforce" && requests === 2, requests);
+}
+
 // ---- DANE tlsa (dane.tlsa) — resolveTlsa dispatch + DNSSEC gate -----------
 
 function _tlsaRec(usage, selector, match, data) {
@@ -1620,6 +1643,7 @@ async function run() {
   await testMtaStsFetch404ReturnsNull();
   await testMtaStsFetchNon2xxThrows();
   await testMtaStsFetchHttpThrowIsOpportunisticNull();
+  await testMtaStsFailedFetchIsRepeatedAfterFiveMinutes();
   await testMtaStsFetchTxtHardLookupFailure();
 
   await testDaneTlsaDomainGuard();

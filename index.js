@@ -13,6 +13,9 @@
 var _tls = require("node:tls");
 _tls.DEFAULT_MIN_VERSION = "TLSv1.3";
 
+var _unsupportedNode = require("./lib/constants")._unsupportedNode(process.versions.node);
+if (_unsupportedNode !== null) throw new Error(_unsupportedNode);
+
 /**
  * blamejs — public API entry point.
  *

@@ -317,6 +317,10 @@ async function run() {
       _countMysql("information_schema.tables",
         "table_schema = '" + DB_NAME + "' AND table_name = '_blamejs_break_glass_grants'") === 1);
 
+    // Rows flushed before cluster.init go to the local database. Flushing here makes
+    // that happen on every run; the chain on MySQL still starts at 1.
+    await b.audit.flush();
+
     // Every readback in this file goes through execFileSync("docker", …), which
     // blocks the event loop, so the lease heartbeat cannot fire while one is in
     // flight. At the default 30s lease the blocking windows add up past the TTL
@@ -376,7 +380,10 @@ async function _testAuditRecordAndChain() {
   // from, and the rows they report writing are checked against the table by
   // action.
   await b.audit.flush();
-  var base = _auditRows();
+  var rowsHeld = _auditRows();
+  var base = _auditMax();
+  check("the chain on MySQL is numbered from 1 after rows were flushed locally",
+    rowsHeld > 0 && base === rowsHeld, "rows=" + rowsHeld + " max=" + base);
   var appended = [];
   for (var i = 0; i < events.length; i++) appended.push(await b.audit.record(events[i]));
   var counters = appended.map(function (a) { return a && a.monotonicCounter; });
@@ -397,8 +404,8 @@ async function _testAuditRecordAndChain() {
   var v = await b.audit.verify({});
   check("audit.verify walks the live MySQL chain and returns ok:true", v.ok === true);
   check("audit.verify counted every stored row",
-    v.ok === true && v.rowsVerified >= base + 4,
-    "rowsVerified=" + v.rowsVerified + " base=" + base);
+    v.ok === true && v.rowsVerified >= rowsHeld + 4,
+    "rowsVerified=" + v.rowsVerified + " rowsHeld=" + rowsHeld);
   if (!v.ok) check("AUDIT-VERIFY DETAIL (mysql): '" + v.reason + "' at row " + v.breakAt, false);
 
   // Counter primer: a fresh in-process chain-writer must read MAX from MySQL and
@@ -406,6 +413,7 @@ async function _testAuditRecordAndChain() {
   // down, so no framework row can land between the MAX read and the append.
   b.audit._resetForTest();
   var maxBefore = _auditMax();
+  var rowsBefore = _auditRows();
   var more = await b.audit.record({ action: "system.boot", outcome: "success" });
   check("counter primer read MAX(monotonicCounter) from live MySQL (continued " +
     "from the live MAX, did not restart at 1)",
@@ -413,8 +421,8 @@ async function _testAuditRecordAndChain() {
     "monotonicCounter=" + more.monotonicCounter + " maxBefore=" + maxBefore +
     " base=" + base);
   check("the primer-continued append is in the table on MySQL",
-    _auditRows() >= maxBefore + 1,
-    "rowsNow=" + _auditRows() + " maxBefore=" + maxBefore);
+    _auditRows() === rowsBefore + 1 && _auditMax() === maxBefore + 1,
+    "rowsNow=" + _auditRows() + " rowsBefore=" + rowsBefore + " maxBefore=" + maxBefore);
   return more.monotonicCounter;
 }
 
@@ -479,8 +487,9 @@ async function _testCoercionFidelity() {
   var rows = await b.clusterStorage.executeAll(built.sql, built.params);
   check("clusterStorage.executeAll read an audit row back from live MySQL", rows.length === 1);
   var row = rows[0];
-  check("coercion (mysql): monotonicCounter is a JS number === 1",
-    typeof row.monotonicCounter === "number" && row.monotonicCounter === 1);
+  check("coercion (mysql): monotonicCounter is a JS number equal to the lowest counter stored",
+    typeof row.monotonicCounter === "number" && row.monotonicCounter ===
+      Number(_scalar("SELECT MIN(`monotonicCounter`) AS n FROM `_blamejs_audit_log`")));
   check("coercion (mysql): recordedAt BIGINT coerced to a JS number",
     typeof row.recordedAt === "number");
   check("coercion (mysql): rowHash stays a string under the camelCase key",
