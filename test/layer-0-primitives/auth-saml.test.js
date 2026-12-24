@@ -1647,7 +1647,7 @@ async function _fetchMdqWith(status, body, trustCertPem) {
     var xml = await saml.fetchMdq({ baseUrl: "https://mdq.test.invalid", entityId: IDP_ENTITY_ID, trustCertPem: trustCertPem });
     return { xml: xml, code: null };
   } catch (e) {
-    return { xml: null, code: e.code || e.message };
+    return { xml: null, code: e.code || e.message, upstream: e.upstream };
   } finally {
     require.cache[hcPath].exports = origHc;
     delete require.cache[samlPath];
@@ -1686,6 +1686,9 @@ async function testFetchMdqBranches(fed) {
   var signedMismatch = mismatchEntity.slice(0, mismatchEntity.indexOf(">") + 1) + sig + mismatchEntity.slice(mismatchEntity.indexOf(">") + 1);
   var r6 = await _fetchMdqWith(200, signedMismatch, fed.certPem);
   check("fetchMdq: signed EntityDescriptor entityID != requested -> mdq-entity-mismatch", r6.code === "auth-saml/mdq-entity-mismatch");
+  check("fetchMdq: an error that quotes the metadata is marked as another server's", r6.upstream === true);
+  var broken = await _fetchMdqWith(200, "<md:EntityDescriptor", fed.certPem);
+  check("fetchMdq: metadata that cannot be parsed is marked as another server's", broken.code !== null && broken.upstream === true, broken.code);
 
   // Full success: a federation-signed EntityDescriptor whose signature
   // verifies against trustCertPem, whose Reference binds the document-root

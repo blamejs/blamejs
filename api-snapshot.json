@@ -1,7 +1,7 @@
 {
   "version": 1,
   "frameworkVersion": "0.21.10",
-  "createdAt": "2026-12-23T22:39:13.102Z",
+  "createdAt": "2026-12-24T07:59:14.192Z",
   "exports": {
     "a2a": {
       "type": "object",

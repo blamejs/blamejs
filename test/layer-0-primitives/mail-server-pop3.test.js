@@ -1385,6 +1385,17 @@ async function testBackendMessagelessRejections() {
       "message-less openPop3Drop rejection uses fallback text");
   } finally { await s1.srv.close(); }
 
+  var relayStore = _stubStore();
+  relayStore.openPop3Drop = async function () {
+    throw Object.assign(new Error("private answer"), { upstream: true });
+  };
+  var sRelay = await _makeFullServer({ mailStore: relayStore });
+  try {
+    await _driveOnce(sRelay.port, ["USER alice", "PASS good"],
+      /Cannot open drop: A request to another service failed\./,
+      "another server's answer is not sent to the POP3 client");
+  } finally { await sRelay.srv.close(); }
+
   var commitStore = _stubStore();
   commitStore.commitPop3Drop = async function () { throw new Error(""); };
   var s2 = await _makeFullServer({ mailStore: commitStore });

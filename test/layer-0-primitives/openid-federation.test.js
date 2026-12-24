@@ -354,6 +354,12 @@ function testPolicyOperators() {
   // unknown operator refuses loudly.
   _throws("policy: unknown operator → unknown-policy-op",
     function () { apply({}, { client_name: { bogus_op: 1 } }); }, /unknown-policy-op/);
+  for (var rules of [{ bogus_op: 1 }, { essential: true }, { add: "x" }]) {
+    var refusal = null;
+    try { apply({}, { private_claim: rules }); } catch (e) { refusal = e; }
+    check("policy: " + refusal.code + " does not relay the superior's statement",
+      b.problemDetails.fromError(refusal).detail.indexOf("private_claim") === -1);
+  }
 }
 
 function testPolicyMultiNodeNarrowing() {
@@ -706,6 +712,15 @@ async function testChainNoAscent() {
       return b.auth.openidFederation.buildTrustChain({ leafEntityId: leafId,
         trustAnchors: { "https://anchor": {} }, fetcher: m.fetcher, fetchSubordinate: m.fetchSubordinate });
     }, /no-ascent/);
+  var one = {};
+  one[leafId + "/.well-known/openid-federation"] = _mint(leaf.priv, "leaf-k", _cfg(leafId, leaf, { authority_hints: [authB] }));
+  var quoting = null;
+  try {
+    await b.auth.openidFederation.buildTrustChain({ leafEntityId: leafId, trustAnchors: { "https://anchor": {} },
+      fetcher: _memFetchers(one, {}).fetcher, fetchSubordinate: m.fetchSubordinate });
+  } catch (e) { quoting = e; }
+  check("buildTrustChain: a mismatched subordinate does not relay the fetched authority",
+    /no-ascent/.test(quoting.code) && b.problemDetails.fromError(quoting).detail.indexOf(authB) === -1);
 }
 
 async function testChainCycle() {

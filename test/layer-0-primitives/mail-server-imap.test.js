@@ -2854,11 +2854,17 @@ async function testListStatus() {
   var sT = await _makeServer({ profile: "permissive", mailStore: _baseStore({
     listFolders:  function () { return Promise.reject(new Error("list boom")); },
     statusFolder: function () { return Promise.reject(new Error("status boom")); },
+    selectFolder: function () {
+      return Promise.reject(Object.assign(new Error("private answer"), { upstream: true }));
+    },
   }) });
   var c3 = await _authConn(sT);
   try {
     check("LIST backend throw → NO", /^a1 NO list boom/m.test(await _cmd(c3, "a1", "LIST \"\" \"*\"")));
     check("STATUS backend throw → NO", /^a2 NO status boom/m.test(await _cmd(c3, "a2", "STATUS INBOX (MESSAGES)")));
+    var selected = await _cmd(c3, "a3", "SELECT INBOX");
+    check("another server's answer is not sent to the IMAP client",
+      /^a3 NO A request to another service failed\./m.test(selected), selected);
   } finally { c3.destroy(); await sT.srv.close(); }
 }
 

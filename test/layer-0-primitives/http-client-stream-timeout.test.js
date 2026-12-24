@@ -356,6 +356,64 @@ async function testSessionLossBeforeHeadersIsRetryable() {
     });
   }
 
+  // The server may have acted on a request it did not answer, so only a method that
+  // is safe to repeat is retryable, unless the server refused the stream.
+  var unanswered = {
+    "a lost connection": function (req) { req.stream.session.socket.destroy(); },
+    "CANCEL":            function (req) { req.stream.close(http2.constants.NGHTTP2_CANCEL); },
+    "NO_ERROR":          function (req) { req.stream.close(http2.constants.NGHTTP2_NO_ERROR); },
+    "a session error":   function (req) {
+      req.stream.session.destroy(new Error("test"), http2.constants.NGHTTP2_INTERNAL_ERROR);
+    },
+    "REFUSED_STREAM":    function (req) { req.stream.close(http2.constants.NGHTTP2_REFUSED_STREAM); },
+  };
+  for (var how of Object.keys(unanswered)) {
+    var refused = how === "REFUSED_STREAM";
+    for (var method of ["POST", "PATCH", "post", "PUT", "DELETE"]) {
+      var retryable = refused || method === "PUT" || method === "DELETE";
+      await _withH2Sessions(unanswered[how], async function (url) {
+        var caught = null;
+        try { await _h2Request(url, { method: method, body: Buffer.from("{}"), timeoutMs: 5000 }); }
+        catch (e) { caught = e; }
+        check("h2: a " + method + " that ends with " + how + " is " + (retryable ? "" : "not ") + "retryable",
+          caught !== null && caught.code !== "ETIMEDOUT" && b.retry.isRetryable(caught) === retryable,
+          caught && caught.code + " transient=" + caught.transient + " " + caught.message);
+      });
+    }
+  }
+
+  // A socket error keeps its code, which is retryable for every method as over
+  // HTTP/1.1. Webhook and log delivery repeat a POST on it.
+  for (var netCode of ["ECONNRESET", "EPIPE", "ECONNABORTED"]) {
+    for (var verb of ["POST", "PUT"]) {
+      await _recordClientSession(async function (opened) {
+        var driverError = Object.assign(new Error("socket failed"), { code: netCode });
+        await _withH2Sessions(function () { opened[0].destroy(driverError); }, async function (url) {
+          var caught = null;
+          try { await _h2Request(url, { method: verb, body: Buffer.from("{}"), timeoutMs: 5000 }); }
+          catch (e) { caught = e; }
+          check("h2: a " + verb + " lost to " + netCode + " keeps the code and is retryable",
+            caught !== null && caught.code === netCode && b.retry.isRetryable(caught) === true,
+            caught && caught.code + " transient=" + caught.transient);
+        });
+      });
+    }
+  }
+
+  // The server answers stream 1, then sends a GOAWAY that names it as the last one.
+  await _withH2Sessions(function (req, res) {
+    if (req.method === "GET") { res.end("ok"); return; }
+    req.stream.session.goaway(http2.constants.NGHTTP2_NO_ERROR, 1);
+  }, async function (url) {
+    await _h2Request(url, { timeoutMs: 5000 });
+    var caught = null;
+    try { await _h2Request(url, { method: "POST", body: Buffer.from("{}"), timeoutMs: 5000 }); }
+    catch (e) { caught = e; }
+    check("h2: a POST above the last stream of a GOAWAY is retryable",
+      caught !== null && caught.code !== "ETIMEDOUT" && b.retry.isRetryable(caught) === true,
+      caught && caught.code + " transient=" + caught.transient + " " + caught.message);
+  });
+
   // The pooled session ends just before the next request starts on it.
   for (var ending of ["destroy", "close"]) {
     await _recordClientSession(async function (opened) {
@@ -369,13 +427,64 @@ async function testSessionLossBeforeHeadersIsRetryable() {
           return request.apply(session, arguments);
         };
         var caught = null;
-        try { await _h2Request(url, { timeoutMs: 5000 }); } catch (e) { caught = e; }
-        check("h2: a request started on a session after " + ending + "() is retryable",
+        try { await _h2Request(url, { method: "POST", body: Buffer.from("{}"), timeoutMs: 5000 }); } catch (e) { caught = e; }
+        check("h2: a POST that was never sent because of " + ending + "() is retryable",
           caught !== null && /^ERR_HTTP2_/.test(caught.code) && b.retry.isRetryable(caught) === true,
           caught && caught.code + " transient=" + caught.transient);
       });
     });
   }
+}
+
+// Webhook and log delivery may repeat a POST, so they retry one the server left
+// unanswered. The senders have no preferH2 option, so the request adds it.
+async function testDeliveryRetriesAnUnansweredPost() {
+  var local = { allowInternal: true, allowedProtocols: b.safeUrl.ALLOW_HTTP_ALL };
+  var retry = { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 5 };
+  var record = { ts: Date.now(), level: "info", message: "delivery" };
+  function sink(name, extra) {
+    return async function (url, retryOpts) {
+      var dropped = [];
+      var made = require("../../lib/log-stream-" + name).create(Object.assign({
+        url: url, endpoint: url, batchSize: 1, maxBatchAgeMs: 50, retry: retryOpts,
+        onDrop: function (d) { dropped.push(d); },
+      }, local, extra));
+      try { await made.emit(record); } catch (_e) { /* counted below */ }
+      await made.close();
+    };
+  }
+  var senders = {
+    "b.webhook.signer().send": async function (url, retryOpts) {
+      var signer = b.webhook.signer({ algo: "hmac-sha3-512", keys: { v1: "secret" }, retry: retryOpts, http: local });
+      try { await signer.send({ url: url, body: "{}" }); } catch (_e) { /* counted below */ }
+    },
+    "the webhook log sink": sink("webhook", {}),
+    "the OTLP log sink":    sink("otlp", {}),
+    "the CloudWatch log sink": sink("cloudwatch", { region: "us-east-1", accessKeyId: "AKIATEST",
+      secretAccessKey: "secret-test-key", logGroupName: "g", logStreamName: "s" }),
+  };
+  var request = b.httpClient.request;
+  b.httpClient.request = function (opts) { return request(Object.assign({}, opts, { preferH2: true })); };
+  try {
+    for (var name of Object.keys(senders)) {
+      for (var ending of ["loses the connection", "is reset with PROTOCOL_ERROR"]) {
+        var seen = 0;
+        await _withH2Sessions(function (req, res) {
+          seen += 1;
+          if (seen > 1) { res.end("{}"); return; }
+          if (ending === "loses the connection") req.stream.session.socket.destroy();
+          else req.stream.close(http2.constants.NGHTTP2_PROTOCOL_ERROR);
+        }, function (url) { return senders[name](url, retry); });
+        var expected = ending === "loses the connection" ? 2 : 1;
+        check("h2: " + name + " sends " + expected + " time(s) when the first POST " + ending, seen === expected, seen);
+      }
+      var calls = 0;
+      await _withH2Sessions(function (req) { calls += 1; req.stream.session.socket.destroy(); }, function (url) {
+        return senders[name](url, Object.assign({ isRetryable: function () { return false; } }, retry));
+      });
+      check("h2: " + name + " uses the isRetryable it is given", calls === 1, calls);
+    }
+  } finally { b.httpClient.request = request; }
 }
 
 // configurePool retires the session. Its idle timer is fired by hand, and any
@@ -462,6 +571,7 @@ async function run() {
     await testBodyThatArrivedIsDeliveredToALateReader();
     await testSessionLossWithUnreadDataErrors();
     await testSessionLossBeforeHeadersIsRetryable();
+    await testDeliveryRetriesAnUnansweredPost();
     await testRetiredSessionWaitsForAQuietRequest();
     await testCompleteBodiesStillEnd();
     await testDownloadStreamReportsTheTimeout();

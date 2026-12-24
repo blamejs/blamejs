@@ -925,7 +925,8 @@ async function testHttpTransportSuccessAndInterpret() {
       interpret: function () { throw new Error("boom"); },
     }));
     var eThrow = await _sendErr(tThrow, { to: "a@x.com", from: "f@x.com" });
-    check("http: interpret throw → interpret-failed", eThrow && eThrow.code === "mail/vend-interpret-failed");
+    check("http: interpret throw → interpret-failed", eThrow && eThrow.code === "mail/vend-interpret-failed" &&
+      eThrow.upstream === true);
 
     // (e) interpret throws a MailError → passthrough.
     var tMail = b.mail.transports.http(Object.assign({}, base, {
@@ -1654,6 +1655,8 @@ async function testSmtpRejectionCodes(certPair) {
     check("smtp-reject: a rejected BDAT chunk carries its code and is permanent",
       eBd && eBd.statusCode === 552 && eBd.permanent === true,
       JSON.stringify(eBd && { statusCode: eBd.statusCode, permanent: eBd.permanent }));
+    check("smtp-reject: a rejected BDAT chunk is marked as another server's answer",
+      eBd && eBd.upstream === true);
   } finally { await closeServer(stBd); }
 
   // And a 4yz on the same path stays retryable.

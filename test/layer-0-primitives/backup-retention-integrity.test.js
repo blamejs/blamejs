@@ -158,6 +158,21 @@ async function testIncompleteWriteRejectsTheRunAndDeletesNothingElse() {
           code === "backup/verify-after-write-failed" && listed.length === 1 && listed[0] === good.bundleId &&
           (await _restores(disk, good.bundleId)),
           JSON.stringify({ code: code, listed: listed }));
+
+    async function answer() { throw Object.assign(new Error("private answer"), { upstream: true }); }
+    var failing = {
+      readBundle:          { readBundle: answer },
+      verifyStoredContent: { canReadBundle: false, verifyStoredContent: answer },
+      hasBundle:           { canReadBundle: false, verifyStoredContent: undefined, hasBundle: answer },
+    };
+    for (var method of Object.keys(failing)) {
+      var error = null;
+      var remote = Object.assign({}, disk, { name: "remote" }, failing[method]);
+      try { await _fixture(root, remote, { keep: 1 }).run(); } catch (e) { error = e; }
+      check("a failed " + method + " after the write does not relay the storage server's answer", error !== null &&
+        error.code === "backup/verify-after-write-failed" && error.message.indexOf(method) !== -1 &&
+        b.problemDetails.fromError(error).detail.indexOf("private answer") === -1, error && error.message);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

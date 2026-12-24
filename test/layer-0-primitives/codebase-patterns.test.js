@@ -15127,6 +15127,68 @@ function _keyedInsertRe(head, tail, bound) {
 
 var KNOWN_ANTIPATTERNS = [
   {
+    id: "a-mail-listener-sends-a-raw-error-message",
+    primitive: "frameworkError._publicText",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /\b_(?:write(?:Tagged|Err|No)|sendRequestError)\([^;]*\((err|e) && \1\.message\) \|\|/,
+    allowlist: [],
+    fixtures: {
+      fires: [
+        "  _writeTagged(socket, tag, \"NO \" + ((err && err.message) || \"List failed\").slice(0, ERR_CLAMP));",
+        "  _writeErr(socket, ((err && err.message) || \"stat failed\").slice(0, ERR_CLAMP));",
+        "  _writeNo(socket, ((e && e.message) || \"validation failed\").slice(0, ERR_CLAMP));",
+        "  _sendRequestError(null, type, (err && err.message) || \"subscribePush threw\");",
+      ],
+      quiet: [
+        "  _writeTagged(socket, tag, \"NO \" + _publicText(err, \"List failed\").slice(0, ERR_CLAMP));",
+        "  _emit(\"mail.server.x\", { error: (err && err.message) || String(err) }, \"failure\");",
+      ],
+    },
+    reason: "A mail store can be backed by another server, and the error it throws then has upstream: true and quotes that server's answer. A listener that writes the error's message to its client sends the answer to a stranger. Build the reply with _publicText(err, fallback), which returns a fixed sentence for those errors and the message for all others.",
+  },
+  {
+    id: "a-reply-parsed-without-the-upstream-mark",
+    primitive: "frameworkError._readReply",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /=\s*safe(?:Json|Xml)\.parse\(\w*[rR]es\.body[,)]/,
+    allowlist: [],
+    fixtures: {
+      fires: [
+        "    var tokenResp = safeJson.parse(res.body);\n",
+        "      var doc = safeXml.parse(initRes.body, LIST_PARSE_OPTS);\n",
+      ],
+      quiet: [
+        "    var doc = _readReply(function () { return safeXml.parse(res.body); });\n",
+      ],
+    },
+    reason: "The parse error of another server's reply quotes the reply, and the error page or problem details write that message to the client unless the error has upstream: true. Parse the reply inside _readReply(function () { ... }).",
+  },
+  {
+    id: "an-error-quotes-a-reply-without-the-upstream-mark",
+    primitive: "frameworkError._markUpstream",
+    scanScope: "lib",
+    skipCommentLines: true,
+    regex: /\bthrow (?:new \w+Error|_err)\((?:(?!;\s*[\n}])[\s\S]){0,4000}?(?:JSON\.stringify\((?:rv|res|resp|rsp)\)|\w+Doc\.Error\.|\bparsed\.(?:hostname|action|error_description|errorCodes)\b|" response is not valid JSON|\bconfig\.issuer\b|\bprofile\.sub\b|\bpolicy\.(?:version|mode)\)|\bJSON\.stringify\(methods\)|\bjws\.header\.|\bnode\.claims\.iss\b)/,
+    allowlist: [],
+    fixtures: {
+      fires: [
+        "    throw new OAuthError(\"a/b\",\n      \"no request_uri (got \" +\n      JSON.stringify(rv).slice(0, 200) + \")\");\n",
+        "    throw _err(\"a/b\",\n      \"returned error: \" + (completeDoc.Error.Code || \"unknown\"), false);\n",
+        "    throw new BotChallengeError(\"a/b\",\n      \"hostname '\" + parsed.hostname + \"' not allowed\");\n",
+        "        throw new OAuthError(\"a/b\",\n          \"discovery issuer '\" + config.issuer + \"' does not match\");\n",
+        "    throw new SmtpPolicyError(\"a/b\",\n      \"mode must be x, got \" +\n      JSON.stringify(policy.mode));\n",
+      ],
+      quiet: [
+        "    throw _markUpstream(new OAuthError(\"a/b\",\n      \"(got \" + JSON.stringify(rv) + \")\"));\n",
+        "    throw _err(\"a/b\", \"plain\");\n    log(JSON.stringify(rv));\n",
+        "  catch (e) { throw new McpError(\"a/b\", \"plain\"); }\n  if (isLoopback(parsed.hostname)) return;\n",
+      ],
+    },
+    reason: "An error whose message quotes another server's reply reaches the application's error page or problem details, which write the message to the client unless the error has upstream: true. Wrap the constructor in _markUpstream(...).",
+  },
+  {
     id: "an-unusable-expected-value-turns-its-check-off",
     primitive: "validateOpts.expectedString / validateOpts.expectedStrings",
     scanScope: "lib",

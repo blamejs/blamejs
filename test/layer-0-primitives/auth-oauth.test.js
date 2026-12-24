@@ -260,6 +260,10 @@ async function scenarioVerifyIdToken(base, routes) {
   await athrows("verifyIdToken: iss mismatch refused (CVE-2026-23552)",
     function () { return oa.verifyIdToken(mkToken(CID, { iss: "https://evil.example" })); },
     "auth-oauth/iss-mismatch");
+  var presented = null;
+  try { await oa.verifyIdToken(mkToken(CID, { iss: "https://evil.example" })); } catch (e) { presented = e; }
+  check("verifyIdToken: a token the caller presents is not reported as another service's failure",
+    presented.upstream !== true);
   // A NON-STRING iss (type confusion) also refuses; the cross-realm audit
   // records presentedIssuer as null (the non-string arm of the metadata
   // ternary) rather than coercing the numeric value into the log.
@@ -435,6 +439,23 @@ async function scenarioTokenFlows(base, routes) {
     function () { return oa.exchangeCode({ code: "c", verifier: "v", skipNonceCheck: true }); });
   check("exchangeCode: null scope grants ZERO scopes, not the requested set",
     nullScTok && Array.isArray(nullScTok.scope) && nullScTok.scope.length === 0);
+
+  var badIdTokens = { "auth-oauth/expired": mkToken(CID, { exp: 1 }), "auth-oauth/malformed-jwt": "!private!.!private!.x" };
+  for (var badCode of Object.keys(badIdTokens)) {
+    routes["/token"] = { json: { access_token: "at-1", token_type: "Bearer", id_token: badIdTokens[badCode] } };
+    var badId = null;
+    try { await oa.exchangeCode({ code: "c", verifier: "v", skipNonceCheck: true }); } catch (e) { badId = e; }
+    check("exchangeCode: " + badCode + " does not relay the provider's token", badId && badId.code === badCode &&
+      b.problemDetails.fromError(badId).detail === "A request to another service failed.", badId && badId.code);
+  }
+
+  routes["/jwks-private"] = { json: { keys: [{ kid: KID, kty: "PRIVATE-kty" }] } };
+  var oaPrivateKey = mk(base, "cov2-private-kty", { jwksUri: base + "/jwks-private" });
+  var keyError = null;
+  try { await oaPrivateKey.verifyIdToken(mkToken("cov2-private-kty")); } catch (e) { keyError = e; }
+  check("verifyIdToken: a key of the provider that does not fit is not relayed", keyError &&
+    keyError.code === "auth-jwt-external/alg-kty-mismatch" &&
+    b.problemDetails.fromError(keyError).detail.indexOf("PRIVATE") === -1, keyError && keyError.code);
 
   // _postForm backend-failure branches.
   routes["/token"] = { status: 400, json: { error: "invalid_grant" } };
@@ -1121,6 +1142,12 @@ async function scenarioBackchannelLogout(base, routes) {
     function () { return oa.verifyBackchannelLogoutToken(logoutTok(),
       { atomicReplayStore: { checkAndInsert: function () { throw new Error("down"); } } }); },
     "auth-oauth/replay-store-failed");
+  var marked = Object.assign(new Error("a store's answer"), { upstream: true });
+  var storeError = await oa.verifyBackchannelLogoutToken(logoutTok(),
+    { atomicReplayStore: { checkAndInsert: function () { throw marked; } } })
+    .then(function () { return null; }, function (e) { return e; });
+  check("verifyBackchannelLogoutToken: a replay store's mark is kept",
+    storeError !== null && storeError.code === "auth-oauth/replay-store-failed" && storeError.upstream === true);
   await athrows("verifyBackchannelLogoutToken: atomic store but missing jti refused",
     function () { return oa.verifyBackchannelLogoutToken(logoutTok({ jti: undefined }),
       { atomicReplayStore: { checkAndInsert: function () { return true; } } }); },
@@ -1279,6 +1306,13 @@ async function scenarioDiscovery(base, routes) {
   var oaDown = disClient("ddown", "cov2-ddown");
   await athrows("authorizationUrl: OP advertising plain-only PKCE methods refused (downgrade defense)",
     function () { return oaDown.authorizationUrl(); }, "auth-oauth/pkce-downgrade");
+
+  for (var quoting of [oaMis, oaDown]) {
+    var quoted = null;
+    try { await quoting.authorizationUrl(); } catch (e) { quoted = e; }
+    check("discovery: " + quoted.code + " does not relay the provider's document",
+      quoted.upstream === true && b.problemDetails.fromError(quoted).detail === "A request to another service failed.");
+  }
 }
 
 async function scenarioBuildersAndUrls(base, routes) {
@@ -1301,6 +1335,9 @@ async function scenarioBuildersAndUrls(base, routes) {
   var oaPar = mk(base, "cov2-par", { pushedAuthorizationRequestEndpoint: base + "/par" });
   await athrows("pushAuthorizationRequest: response without request_uri refused",
     function () { return oaPar.pushAuthorizationRequest({}); }, "auth-oauth/par-bad-response");
+  var parError = await oaPar.pushAuthorizationRequest({}).then(function () { return null; }, function (e) { return e; });
+  check("pushAuthorizationRequest: the refusal is marked as another server's answer",
+    parError !== null && parError.upstream === true);
 
   // clientAttestationHeaders without an issuer + no audience → refusal.
   var attKp  = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });

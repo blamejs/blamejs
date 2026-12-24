@@ -1451,8 +1451,10 @@ function testClassifierFallthroughs() {
   // And the codes themselves still classify, on the side each class sits on:
   // MTA-STS is a domain policy this host cannot satisfy, REQUIRETLS is an
   // extension THIS host does not offer and a backup MX might.
-  check("classify MTA-STS by code → permanent",
-    deliver.classifyOutcome({ code: "deliver/mta-sts-fetch-failed" }, null) === "permanent");
+  check("classify an MTA-STS mismatch by code → permanent",
+    deliver.classifyOutcome({ code: "deliver/mta-sts-mx-mismatch" }, null) === "permanent");
+  check("classify an MTA-STS policy that could not be read → transient",
+    deliver.classifyOutcome({ code: "deliver/mta-sts-fetch-failed" }, null) === "transient");
   check("classify REQUIRETLS by code → transient",
     deliver.classifyOutcome({ code: "mail/requiretls-not-advertised" }, null) === "transient");
   // Generic error code that is neither a network code nor a policy
@@ -1918,10 +1920,11 @@ async function runMtaStsScenario(sc) {
 }
 
 async function testMtaStsMatrix() {
-  // fetch throws under enforce → permanent mta-sts-fetch-failed (5.7.10).
+  // fetch throws under enforce → the message waits (4.4.3); it is not sent and not bounced.
   var s1 = await runMtaStsScenario({ policyMtaSts: "enforce", fetchThrows: "network down" });
-  check("MTA-STS fetch fail under enforce → permanent 5.7.10",
-    s1.result && s1.result.failed.length === 1 && s1.result.failed[0].reasonCode === "5.7.10");
+  check("MTA-STS fetch fail under enforce → deferred 4.4.3",
+    s1.result && s1.result.failed.length === 0 && s1.result.delivered.length === 0 &&
+    s1.result.deferred.length === 1 && s1.result.deferred[0].reasonCode === "4.4.3");
 
   // fetch throws under testing → skip + continue with original MX → delivered.
   var s2 = await runMtaStsScenario({ policyMtaSts: "testing", fetchThrows: "network down" });

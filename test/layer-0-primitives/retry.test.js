@@ -61,7 +61,9 @@ function testIsRetryableNetErrors() {
   check("isRetryable: ECONNRESET → true",  r({ code: "ECONNRESET" }) === true);
   check("isRetryable: ETIMEDOUT → true",   r({ code: "ETIMEDOUT" }) === true);
   check("isRetryable: ENOTFOUND → true",   r({ code: "ENOTFOUND" }) === true);
-  check("isRetryable: ENOENT → false",     r({ code: "ENOENT" }) === false);
+  check("isRetryable: EAI_AGAIN → true",   r({ code: "EAI_AGAIN" }) === true);
+  check("isRetryable: EHOSTUNREACH → true", r({ code: "EHOSTUNREACH" }) === true);
+  check("isRetryable: ENOENT → false",    r({ code: "ENOENT" }) === false);
 }
 
 function testIsRetryablePermanent() {

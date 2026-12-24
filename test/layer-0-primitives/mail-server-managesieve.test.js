@@ -273,8 +273,8 @@ function _richStore() {
   } };
 }
 
-function _rejectStore() {
-  function boom() { return Promise.reject(new Error("backend down")); }
+function _rejectStore(error) {
+  function boom() { return Promise.reject(error); }
   return { sieveScripts: {
     put: boom, list: boom, get: boom, setActive: boom, delete: boom, rename: boom, haveSpace: boom,
   } };
@@ -1332,8 +1332,15 @@ async function testAuthenticatedHandlers() {
 // 4. backend-failure branches — every handler's .catch → NO
 // ==========================================================================
 async function testBackendFailures() {
+  await _backendFailure(new Error("backend down"), /NO "backend down"/);
+  // An error that describes another server's answer is not sent to the client.
+  await _backendFailure(Object.assign(new Error("private answer"), { upstream: true }),
+    /NO "A request to another service failed\."/);
+}
+
+async function _backendFailure(error, reply) {
   var srv = b.mail.server.managesieve.create({
-    allowPlaintext: true, profile: "permissive", mailStore: _rejectStore(),
+    allowPlaintext: true, profile: "permissive", mailStore: _rejectStore(error),
     auth: { mechanisms: ["EXTERNAL"], verify: async function (m, c) { return _verify(m, c); } },
   });
   var info = await srv.listen({ port: 0, address: "127.0.0.1" });
@@ -1341,19 +1348,19 @@ async function testBackendFailures() {
   try {
     await _read(sock);
     await _cmd(sock, 'AUTHENTICATE "EXTERNAL"');
-    check("HAVESPACE backend reject → NO",       /NO "backend down"/.test(await _cmd(sock, 'HAVESPACE "s" 100')));
+    check("HAVESPACE backend reject → NO",       reply.test(await _cmd(sock, 'HAVESPACE "s" 100')));
 
     var body = Buffer.from(VALID_SIEVE, "utf8");
     var pPut = _read(sock);
     sock.write('PUTSCRIPT "v" {' + body.length + '+}\r\n');
     sock.write(body);
-    check("PUTSCRIPT put reject → NO",           /NO "backend down"/.test(await pPut));
+    check("PUTSCRIPT put reject → NO",           reply.test(await pPut));
 
-    check("LISTSCRIPTS backend reject → NO",     /NO "backend down"/.test(await _cmd(sock, "LISTSCRIPTS")));
-    check("SETACTIVE backend reject → NO",       /NO "backend down"/.test(await _cmd(sock, 'SETACTIVE "s"')));
-    check("GETSCRIPT backend reject → NO",       /NO "backend down"/.test(await _cmd(sock, 'GETSCRIPT "s"')));
-    check("DELETESCRIPT backend reject → NO",    /NO "backend down"/.test(await _cmd(sock, 'DELETESCRIPT "s"')));
-    check("RENAMESCRIPT backend reject → NO",    /NO "backend down"/.test(await _cmd(sock, 'RENAMESCRIPT "a" "bb"')));
+    check("LISTSCRIPTS backend reject → NO",     reply.test(await _cmd(sock, "LISTSCRIPTS")));
+    check("SETACTIVE backend reject → NO",       reply.test(await _cmd(sock, 'SETACTIVE "s"')));
+    check("GETSCRIPT backend reject → NO",       reply.test(await _cmd(sock, 'GETSCRIPT "s"')));
+    check("DELETESCRIPT backend reject → NO",    reply.test(await _cmd(sock, 'DELETESCRIPT "s"')));
+    check("RENAMESCRIPT backend reject → NO",    reply.test(await _cmd(sock, 'RENAMESCRIPT "a" "bb"')));
   } finally { sock.destroy(); await srv.close(); }
 }
 

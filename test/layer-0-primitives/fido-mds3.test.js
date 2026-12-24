@@ -1083,7 +1083,7 @@ async function testFetchBadJwsJson() {
     } catch (e) { threw = e; }
   });
   check("fetch refuses a base64url header that is not valid JSON",
-        threw && /bad-jws-json/.test(threw.code || ""));
+        threw && /bad-jws-json/.test(threw.code || "") && threw.upstream === true);
 }
 
 async function testFetchBadX5cElements() {

@@ -1786,9 +1786,10 @@ async function testWebSocket() {
 
   // 8i. WebSocketPushEnable whose subscribePush REJECTS → serverFail + rollback
   var jmapReject = b.mail.server.jmap.create({
-    mailStore: { appendMessage: function () {}, subscribePush: function () { return Promise.reject(new Error("sub reject")); } },
+    mailStore: { appendMessage: function () {}, subscribePush: function () { return Promise.reject(rejection); } },
     accountsFor: DEFAULT_ACCOUNTS, methods: {},
   });
+  var rejection = new Error("sub reject");
   var sRj = await _startHttp(jmapReject, {});
   try {
     var c3 = _wsConnect(sRj.port);
@@ -1800,6 +1801,11 @@ async function testWebSocket() {
     await _wsWait(c3, function () { return m3.length >= 1; }, "ws(reject): serverFail");
     check("ws PushEnable subscribe-reject → serverFail",
       JSON.parse(m3[0])["@type"] === "RequestError" && /serverFail/.test(m3[0]));
+    rejection = Object.assign(new Error("private answer"), { upstream: true });
+    c3.send(JSON.stringify({ "@type": "WebSocketPushEnable" }));
+    await _wsWait(c3, function () { return m3.length >= 2; }, "ws(reject): second serverFail");
+    check("ws PushEnable: another server's answer is not sent to the client",
+      /A request to another service failed\./.test(m3[1]) && !/private answer/.test(m3[1]), m3[1]);
     c3.close(1000, "bye");
   } finally { await _stop(sRj.server); }
 

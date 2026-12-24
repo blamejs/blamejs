@@ -69,6 +69,12 @@ async function testKeyIsBoundToTheDeclaredAlg() {
   var xGot = await _verifyCode(_oneShotProof("EdDSA", ed, xJwk));
   check("dpop.verify: an X25519 key under alg EdDSA is refused before the signature check",
         xGot === "auth-jwt-external/alg-crv-mismatch", xGot);
+  var refusal = null;
+  try {
+    await b.auth.dpop.verify(_oneShotProof("EdDSA", ed, xJwk), { htm: "POST", htu: "https://api.example.com/r" });
+  } catch (e) { refusal = e; }
+  check("dpop.verify: the client is told what is wrong with its own key",
+        /crv/.test(b.problemDetails.fromError(refusal).detail), b.problemDetails.fromError(refusal).detail);
 
   // RFC 9864 names each curve; EdDSA covers both.
   var ed448 = nodeCrypto.generateKeyPairSync("ed448");
