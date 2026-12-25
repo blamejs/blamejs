@@ -26,7 +26,7 @@
 # touches this file alone, so `node scripts/pin-all.js --fix` mirrors the digest
 # into oss-fuzz/projects/blamejs/Dockerfile. Both builds must run the same base;
 # codebase-patterns fails when the two files disagree.
-FROM gcr.io/oss-fuzz-base/base-builder-javascript@sha256:fff2fe5f532ffcd3fcea7c54cc1db18951b364b64aa37c415348ce8ba17cde34
+FROM gcr.io/oss-fuzz-base/base-builder-javascript@sha256:920e0a722f8f43fcd350f1cca4c90cb4d528f43cf6ee6110146b902e681f13a3
 
 # Copy the framework source. ClusterFuzzLite mounts the repo at
 # $SRC/blamejs, so we COPY everything (including fuzz/) into one
